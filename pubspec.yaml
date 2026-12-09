@@ -23,6 +23,13 @@ dependencies:
       url: https://github.com/Rosenweg/rosenweg-basis.git
       # fester Tag (mit Updater und iOS-MainActor-Fix); neue Basis = neuer Tag
       ref: v0.13.0
+  # Messenger (Stufe 1a): MQTT ueber WSS mit dem Messenger-JWT, REST am
+  # message-store und der Website (Zugang), lokaler Speicher im App-Ordner.
+  # Gleiche Versionen wie in rosenweg_basis (kein zusaetzliches Paket).
+  mqtt_client: ^10.14.0
+  http: ^1.6.0
+  crypto: ^3.0.8
+  path_provider: ^2.1.5
 
 dev_dependencies:
   flutter_test:
