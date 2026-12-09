@@ -66,10 +66,11 @@ class MessengerDienst extends ChangeNotifier {
     required this.geraetId,
     this.hinweise = const StilleHinweise(),
     this.dm = const OhneDm(),
+    this.zustellung = const [],
     this.mqttAdresse = MqttVerbindungsDaten.standardAdresse,
     this.kennungVorsilbe = 'app',
     this.onWiderrufen,
-    this.notfallWiederholung = const Duration(seconds: 30),
+    this.notfallWiederholung = const Duration(minutes: 2),
   });
 
   final MessengerZugang zugang;
@@ -79,13 +80,17 @@ class MessengerDienst extends ChangeNotifier {
   final Future<String> Function() geraetId;
   final Hinweise hinweise;
   final DmVerschluesselung dm;
+
+  /// Push-Dienste (FCM), Stufe 1c.
+  final List<Zustellung> zustellung;
   final String mqttAdresse;
   final String kennungVorsilbe;
 
   /// Zugang widerrufen (401): die App meldet sich ab (Daten sind schon weg).
   final Future<void> Function()? onWiderrufen;
 
-  /// Notfall-Alarm bei offener App wiederholen (PWA 30 s).
+  /// Notfall-Alarm wiederholen, bis bestaetigt (2 min wie die Erinnerungen
+  /// des Servers).
   final Duration notfallWiederholung;
 
   DienstStand stand = DienstStand.start;
@@ -271,6 +276,9 @@ class MessengerDienst extends ChangeNotifier {
       ));
     } catch (e) {
       Protokoll.schreiben('Messenger: Geräteschlüssel', e);
+    }
+    for (final z in zustellung) {
+      unawaited(z.verbunden(api, id).catchError((Object e) => Protokoll.schreiben('Messenger: Zustellung anmelden', e)));
     }
     await _nachholen();
     await _ausgangSenden();
@@ -587,7 +595,10 @@ class MessengerDienst extends ChangeNotifier {
     final m = notfall;
     _notfallTimer?.cancel();
     notfall = null;
-    if (m != null) _melden(m.gespraech, m.nachricht, gelesen: true);
+    if (m != null) {
+      _melden(m.gespraech, m.nachricht, gelesen: true);
+      hinweise.notfallBestaetigt(m.gespraech.id);
+    }
     notifyListeners();
   }
 
@@ -954,6 +965,13 @@ class MessengerDienst extends ChangeNotifier {
   Future<void> abmelden() async {
     _zu = true;
     await _anhalten();
+    for (final z in zustellung) {
+      try {
+        await z.abmelden(api).timeout(const Duration(seconds: 5));
+      } catch (e) {
+        Protokoll.schreiben('Messenger: Zustellung abmelden', e);
+      }
+    }
     await zugang.abmelden();
     await speicher.allesLoeschen();
     await dm.vergessen();

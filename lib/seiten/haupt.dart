@@ -7,6 +7,11 @@ import 'package:rosenweg_basis/rosenweg_basis.dart';
 import '../app.dart';
 import '../messenger/aufbau.dart';
 import '../messenger/dienst.dart';
+import '../plattform/android_dienst.dart';
+import '../plattform/fcm.dart';
+import '../plattform/meldung_system.dart';
+import '../plattform/system_hinweise.dart';
+import '../plattform/tray_zaehler.dart';
 import 'chats.dart';
 import 'einstellungen.dart';
 import 'meldungen.dart';
@@ -29,9 +34,33 @@ class Haupt extends StatefulWidget {
 
 class _HauptState extends State<Haupt> with WidgetsBindingObserver {
   late final MessengerEinstellungen _e = widget.einstellungen ?? MessengerEinstellungen();
-  late final MessengerDienst _d = widget.dienst ??
-      (attrappe ? messengerAttrappe(hinweise: AppHinweise(_e)) : messengerFuer(widget.sitzung, hinweise: AppHinweise(_e)));
+  late final MessengerDienst _d = widget.dienst ?? (attrappe ? messengerAttrappe(hinweise: AppHinweise(_e)) : _echt());
   void Function()? _austragen;
+  final _oeffnen = StreamController<String>.broadcast();
+  StreamSubscription<String>? _getippt;
+  var _vorn = WidgetsBinding.instance.lifecycleState == null || WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+
+  /// Systemmeldungen ausserhalb des Vordergrunds; FCM; Krise schaltet den
+  /// Vordergrund-Dienst (Android) ein; Ungelesen in den Infobereich.
+  MessengerDienst _echt() {
+    final app = widget.sitzung.app;
+    return messengerFuer(
+      widget.sitzung,
+      hinweise: SystemHinweise(
+        app: app,
+        innen: AppHinweise(_e),
+        // laeuft der Dienst, meldet er (eigene Verbindung) – sonst doppelt
+        vordergrund: () => _vorn || AndroidDienst.laeuft,
+        beiKrise: (a) => unawaited(AndroidDienst.krise(a)),
+        beiUngelesen: (n) => unawaited(trayUngelesen(app.name, n)),
+      ),
+      zustellung: [
+        FcmZustellung(beiNachricht: (_) {
+          if (_d.stand != DienstStand.live) unawaited(_d.neuVerbinden());
+        }),
+      ],
+    );
+  }
 
   @override
   void initState() {
@@ -39,17 +68,45 @@ class _HauptState extends State<Haupt> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     if (widget.einstellungen == null) unawaited(_e.laden());
     // Abmelden in der Basis: vorher offline melden, Zugang loeschen, Daten weg
-    _austragen = widget.sitzung.vorAbmelden(_d.abmelden);
+    _austragen = widget.sitzung.vorAbmelden(() async {
+      await AndroidDienst.aus();
+      await _d.abmelden();
+    });
+    if (widget.dienst == null && !attrappe) unawaited(_plattform());
     unawaited(_d.starten());
   }
 
+  Future<void> _plattform() async {
+    final geteilt = widget.sitzung.geteiltesTelefon;
+    _getippt = Benachrichtigung.angetippt.listen(_ziel);
+    try {
+      await geteiltMerken(geteilt);
+      await AndroidDienst.stand();
+      await AndroidDienst.laden(geteilt: geteilt);
+      await Benachrichtigung.erlaubnisFragen();
+      _ziel(await Benachrichtigung.startZiel());
+    } catch (e) {
+      Protokoll.schreiben('Start: Meldungen', e);
+    }
+  }
+
+  void _ziel(String? ziel) {
+    final id = chatAusZiel(ziel);
+    if (id != null) _oeffnen.add(id);
+  }
+
   @override
-  void didChangeAppLifecycleState(AppLifecycleState s) => _d.sichtbar(s == AppLifecycleState.resumed);
+  void didChangeAppLifecycleState(AppLifecycleState s) {
+    _vorn = s == AppLifecycleState.resumed;
+    _d.sichtbar(_vorn);
+  }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _austragen?.call();
+    unawaited(_getippt?.cancel());
+    unawaited(_oeffnen.close());
     if (widget.dienst == null) _d.dispose();
     super.dispose();
   }
@@ -66,7 +123,7 @@ class _HauptState extends State<Haupt> with WidgetsBindingObserver {
         einstellungen: (_) => messengerEinstellungen(_e, _d),
         maxBreite: null,
         band: _baender(),
-        inhalt: MeldungsWache(dienst: _d, einstellungen: _e, child: ChatsSeite(dienst: _d)),
+        inhalt: MeldungsWache(dienst: _d, einstellungen: _e, child: ChatsSeite(dienst: _d, oeffnen: _oeffnen.stream)),
       ),
     );
   }

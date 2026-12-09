@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-/// Den [MessengerDienst] fuer eine Sitzung der Basis zusammenstecken.
+/// Den [MessengerDienst] zusammenstecken: fuer eine Sitzung der Basis (App),
+/// fuer den Vordergrund-Dienst auf Android und fuer Meldungen aus FCM im
+/// Hintergrund (beide ohne Sitzung: der Zugang ist dann schon eingerichtet).
 library;
 
 import 'dart:math';
@@ -13,6 +15,7 @@ import 'dienst.dart';
 import 'e2e/dm.dart';
 import 'erweiterungen.dart';
 import 'mqtt/transport.dart';
+import 'push_inhalt.dart';
 import 'speicher.dart';
 import 'store_api.dart';
 import 'zugang.dart';
@@ -31,8 +34,8 @@ class _SpaeteAblage implements Ablage {
   Future<void> allesLoeschen() async => (await _f).allesLoeschen();
 }
 
-/// Geraete-ID `dev_<32 hex>`, einmal erzeugt (bindet ab Stufe 1b den
-/// Geraeteschluessel; Teil der MQTT-Client-ID).
+/// Geraete-ID `dev_<32 hex>`, einmal erzeugt (bindet den Geraeteschluessel;
+/// Teil der MQTT-Client-ID).
 Future<String> geraeteId(GeheimAblage a) async {
   const k = 'messenger_geraet_id';
   final alt = await a.lesen(k);
@@ -43,36 +46,87 @@ Future<String> geraeteId(GeheimAblage a) async {
   return id;
 }
 
+String geraetName() => 'Rosenweg Messenger (${kIsWeb ? 'Browser' : _plattform()})';
+
+/// Die Teile ohne Dienst: Zugang, REST, Ablage, Schluessel.
+class MessengerTeile {
+  MessengerTeile._(this.geheim, this.zugang, this.api, this.ablage, this.e2e);
+  final GeheimAblage geheim;
+  final MessengerZugang zugang;
+  final StoreApi api;
+  final Ablage ablage;
+  final E2eDm e2e;
+
+  /// [geteilt]: geteiltes Telefon (Rosenweg Geraet). [unterordner]: eigener
+  /// Ordner fuer den Vordergrund-Dienst (zwei Engines schreiben nie dieselben
+  /// Dateien). [kontoToken] nur zum ersten Einrichten (App mit Sitzung).
+  factory MessengerTeile(
+    RosenwegApp app, {
+    required bool geteilt,
+    Future<String?> Function()? kontoToken,
+    String unterordner = 'messenger',
+  }) {
+    final geheim = GeheimAblage.schluesselbund(Schluesselbund('${app.ordner}-messenger'));
+    final name = geraetName();
+    final MessengerZugang zugang = geteilt
+        ? GeraetZugang(paket: app.kennung)
+        : PrivatZugang(website: app.konfig.api, kontoToken: kontoToken ?? () async => null, ablage: geheim, geraetName: name);
+    final ablage = _SpaeteAblage(standardAblage(unterordner: unterordner));
+    return MessengerTeile._(geheim, zugang, HttpStoreApi(zugang), ablage, E2eDm(geheim: geheim, ablage: ablage, geraetName: name));
+  }
+
+  MessengerDienst dienst({
+    Hinweise hinweise = const StilleHinweise(),
+    List<Zustellung> zustellung = const [],
+    String kennungVorsilbe = 'app',
+    Future<void> Function()? onWiderrufen,
+  }) =>
+      MessengerDienst(
+        zugang: zugang,
+        api: api,
+        transport: MqttClientTransport(),
+        speicher: NachrichtenSpeicher(ablage),
+        geraetId: () => geraeteId(geheim),
+        hinweise: hinweise,
+        dm: e2e,
+        zustellung: zustellung,
+        kennungVorsilbe: kennungVorsilbe,
+        onWiderrufen: onWiderrufen,
+      );
+}
+
 /// Dienst fuer [sitzung]: geteiltes Telefon ueber Rosenweg Geraet, sonst
 /// eigener Zugang an der Website.
-MessengerDienst messengerFuer(RosenwegSitzung sitzung, {Hinweise hinweise = const StilleHinweise()}) {
-  final app = sitzung.app;
-  final geheim = GeheimAblage.schluesselbund(Schluesselbund('${app.ordner}-messenger'));
-  final geraetName = 'Rosenweg Messenger (${kIsWeb ? 'Browser' : _plattform()})';
-  final ablage = _SpaeteAblage(standardAblage());
-  final MessengerZugang zugang = sitzung.geteiltesTelefon
-      ? GeraetZugang(paket: app.kennung)
-      : PrivatZugang(
-          website: app.konfig.api,
-          kontoToken: sitzung.zugang.zugangsToken,
-          ablage: geheim,
-          geraetName: geraetName,
-        );
-  late final MessengerDienst d;
-  d = MessengerDienst(
-    zugang: zugang,
-    api: HttpStoreApi(zugang),
-    transport: MqttClientTransport(),
-    speicher: NachrichtenSpeicher(ablage),
-    geraetId: () => geraeteId(geheim),
-    hinweise: hinweise,
-    dm: E2eDm(geheim: geheim, ablage: ablage, geraetName: geraetName),
-    kennungVorsilbe: 'app',
-    onWiderrufen: () async {
-      if (!sitzung.geteiltesTelefon) await sitzung.abmelden();
-    },
+MessengerDienst messengerFuer(
+  RosenwegSitzung sitzung, {
+  Hinweise hinweise = const StilleHinweise(),
+  List<Zustellung> zustellung = const [],
+}) =>
+    MessengerTeile(sitzung.app, geteilt: sitzung.geteiltesTelefon, kontoToken: sitzung.zugang.zugangsToken).dienst(
+      hinweise: hinweise,
+      zustellung: zustellung,
+      onWiderrufen: () async {
+        if (!sitzung.geteiltesTelefon) await sitzung.abmelden();
+      },
+    );
+
+/// FCM-Datennachricht im Hintergrund auswerten (eigener Isolate, ohne
+/// Sitzung): Nachricht holen, DM entschluesseln. null = keine Meldung.
+Future<PushMeldung?> pushAuswerten(RosenwegApp app, Map<String, dynamic> daten, {required bool geteilt}) async {
+  final t = MessengerTeile(app, geteilt: geteilt);
+  final speicher = NachrichtenSpeicher(t.ablage);
+  final person = await speicher.gespeichertePerson();
+  if (person == null) return null; // nie angemeldet oder abgemeldet
+  await speicher.laden(person);
+  final id = await geraeteId(t.geheim);
+  final schluessel = await t.e2e.vorbereiten(id);
+  return meldungAusPush(
+    daten,
+    api: t.api,
+    speicher: speicher,
+    entschluesseln: (g, n) async => schluessel ? t.e2e.entschluesseln(g, n) : null,
+    eigeneId: person,
   );
-  return d;
 }
 
 /// Dienst mit Vorfuehrdaten (RW_ATTRAPPE, Tests, Bildschirmfotos).

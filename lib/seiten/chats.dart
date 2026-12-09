@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:rosenweg_basis/rosenweg_basis.dart';
 
@@ -8,21 +10,66 @@ import 'gespraech.dart';
 import 'neuer_chat.dart';
 
 /// Liste links, Chat rechts (ab 840 px), sonst Liste → Chat als Seite.
-class ChatsSeite extends StatelessWidget {
-  const ChatsSeite({super.key, required this.dienst});
+/// [oeffnen]: Chat von aussen oeffnen (Tipp auf eine Systemmeldung).
+class ChatsSeite extends StatefulWidget {
+  const ChatsSeite({super.key, required this.dienst, this.oeffnen});
   final MessengerDienst dienst;
+  final Stream<String>? oeffnen;
+
+  @override
+  State<ChatsSeite> createState() => _ChatsSeiteState();
+}
+
+class _ChatsSeiteState extends State<ChatsSeite> {
+  StreamSubscription<String>? _ab;
+  String? _start;
+  var _stand = 0;
+
+  MessengerDienst get dienst => widget.dienst;
+
+  @override
+  void initState() {
+    super.initState();
+    _ab = widget.oeffnen?.listen(_oeffnen);
+  }
+
+  @override
+  void dispose() {
+    unawaited(_ab?.cancel());
+    super.dispose();
+  }
+
+  String _titel(String id) {
+    final g = dienst.speicher.gespraech(id);
+    return g == null ? '' : dienst.titel(g);
+  }
+
+  void _oeffnen(String id) {
+    if (!mounted) return;
+    final nav = Navigator.of(context);
+    nav.popUntil((r) => r.isFirst);
+    if (Fensterklasse.ausBreite(MediaQuery.sizeOf(context).width).istBreit) {
+      setState(() {
+        _start = id;
+        _stand++;
+      });
+    } else {
+      unawaited(nav.push(MaterialPageRoute<void>(
+        builder: (c) => Scaffold(appBar: AppBar(title: Text(_titel(id))), body: GespraechsAnsicht(dienst: dienst, convId: id)),
+      )));
+    }
+  }
 
   @override
   Widget build(BuildContext context) => RosenwegMasterDetail<String>(
+        key: ValueKey(_stand),
+        gewaehlt: _start,
         listeBreite: 380,
         maxBreite: 1400,
         leerText: 'Chat auswählen',
         liste: (context, gewaehlt, waehlen) => GespraechsListe(dienst: dienst, gewaehlt: gewaehlt, waehlen: waehlen),
         detail: (context, id) => GespraechsAnsicht(dienst: dienst, convId: id),
-        detailTitel: (id) {
-          final g = dienst.speicher.gespraech(id);
-          return g == null ? '' : dienst.titel(g);
-        },
+        detailTitel: _titel,
       );
 }
 

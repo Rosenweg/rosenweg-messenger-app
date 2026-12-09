@@ -30,6 +30,8 @@ lib/messenger/e2e/dm.dart      Geräteschlüssel, Schlüssel der Gegenseite, Ver
 lib/messenger/dienst.dart      MessengerDienst: verbindet alles, ChangeNotifier für die Seiten
 lib/messenger/aufbau.dart      setzt den Dienst für eine RosenwegSitzung zusammen
 lib/messenger/attrappe.dart    Server/Broker/Store-Attrappe für Tests und Vorführung
+lib/messenger/push_inhalt.dart FCM-Datennachricht → Meldung (Nachricht holen, DM entschlüsseln)
+lib/plattform/                 Systemmeldungen, FCM, Android-Dienst, Infobereich, Start beim Anmelden
 lib/seiten/                    Oberfläche (Chats, Gespräch, Meldungen, Einstellungen)
 ```
 
@@ -93,6 +95,40 @@ Medien bis 25 MB: Foto (Handy-Kamera), Bild, Datei, Ziehen und Ablegen
 (Desktop/Web). Bilder in der Blase, gross mit Zoom, Speichern und Teilen;
 Dateien öffnen/speichern über die Basis.
 
+## Meldungen ausserhalb der App (Stufe 1c)
+
+`SystemHinweise` umhüllt die Hinweise der offenen App: ist die App nicht im
+Vordergrund, kommt eine Systemmeldung (je Chat eine, Tipp öffnet den Chat).
+Der Notfall meldet sich immer, auf Android als Alarm (eigener Kanal
+`<kennung>.notfall`, Vollbild, Alarm-Ton) und – solange unbestätigt – alle
+2 Minuten wieder (App und Server).
+
+- **FCM** (Android, iOS): `FcmZustellung` meldet das Token nach jeder
+  Verbindung an (`POST /api/push/fcm {app, token, deviceId, geraet}`), beim
+  Abmelden ab (`DELETE`). Der Server schickt nur Kennungen
+  (`typ, convId, msgId, notfall`); `fcmImHintergrund` holt die Nachricht
+  selbst und entschlüsselt DMs auf dem Gerät (`pushAuswerten`). Fehlt
+  `android/app/google-services.json`, wird das Google-Services-Plugin nicht
+  angewendet und FCM ist still aus. Der Dienstkonto-Schlüssel liegt nur am
+  Server (`/run/secrets/fcm/<paket>.json`).
+- **Auch ohne Internet erreichbar** (Android, Einstellung): Vordergrund-Dienst
+  (`MessengerDienst.kt`, Typ `remoteMessaging`) mit eigener Flutter-Engine
+  (`messengerHintergrund` in main.dart), eigener MQTT-Verbindung (Client-ID
+  `svc…`) und eigenem Ablage-Ordner (`messenger-dienst`). Er meldet nur, wenn
+  die App nicht sichtbar ist. Startet nach Neustart wieder. In der Krise
+  (`sys/crisis`) schaltet die App ihn von selbst ein.
+- **Computer**: Infobereich und Start beim Anmelden über `DesktopMeldungen`
+  der Basis (beim ersten Start an). Fenster schliessen = verstecken, die
+  Verbindung bleibt offen; Ungelesen als Hinweistext (macOS/Linux auch als
+  Zahl). Nur eine Instanz: Linux über GApplication, Windows über einen Mutex
+  (ein zweiter Start holt das Fenster nach vorn). Ersetzt die Tauri-Hülle.
+- **iOS**: Firebase-Angaben (`GoogleService-Info.plist`) und
+  `UIBackgroundModes remote-notification` sind drin. **Es fehlt der
+  APNs-Schlüssel** (Apple-Developer-Konto → Keys → APNs, in Firebase unter
+  Cloud Messaging hochladen) und die Fähigkeit „Push Notifications“
+  (`aps-environment`) im Bereitstellungsprofil; bis dahin bekommt iOS kein
+  Token und zeigt Meldungen nur bei offener App.
+
 ## Lokale Ablage
 
 JSON-Dateien je Gespräch (höchstens 2000 Nachrichten), atomar geschrieben,
@@ -107,7 +143,10 @@ Person (`userId`), wird sie geleert. Im Web bleibt alles nur im Speicher.
 - Die Basis gibt keine Geräte-Kennung heraus; die App nimmt eine zufällige
   Kennung (sha256) für `geraet_kennung`.
 - macOS fragt beim ersten Mal nach dem eigenen Schlüsselbund-Eintrag.
-- Töne in 1a nur System-Klick und Vibration; eigene Töne kommen mit 1c.
+- In der offenen App klingt nur der System-Klick (eigene Töne fehlen noch);
+  Systemmeldungen nutzen den Ton des Systems.
+- iOS: APNs-Schlüssel fehlt (siehe oben).
+- Web: keine Meldungen bei geschlossenem Tab (FCM-Web-Push fehlt).
 - Bilder aus der Zwischenablage einfügen (PWA: Einfügen) fehlt: dafür bräuchte es
   ein weiteres Paket (Zwischenablage mit Bildern).
 - Die Geräteliste der PWA mit „Verlauf übertragen“ von Hand fehlt; der

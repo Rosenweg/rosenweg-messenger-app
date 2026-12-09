@@ -9,6 +9,7 @@ import '../messenger/dienst.dart';
 import '../messenger/e2e/dm.dart';
 import '../messenger/erweiterungen.dart';
 import '../messenger/protokoll.dart';
+import '../plattform/android_dienst.dart';
 
 /// Einstellungen der App (im [AppSpeicher], nicht geheim).
 class MessengerEinstellungen extends ChangeNotifier {
@@ -44,8 +45,8 @@ class MessengerEinstellungen extends ChangeNotifier {
 }
 
 /// Hinweise in der offenen App: Ton und Vibration nach den Einstellungen.
-/// Notfall klingt und vibriert immer. Systemmeldungen, FCM und Tray kommen
-/// mit Stufe 1c (gleiche Schnittstelle [Hinweise]).
+/// Notfall klingt und vibriert immer. Systemmeldungen ausserhalb der App:
+/// SystemHinweise (lib/plattform).
 class AppHinweise implements Hinweise {
   AppHinweise(this.e);
   final MessengerEinstellungen e;
@@ -70,6 +71,9 @@ class AppHinweise implements Hinweise {
     _ton();
     _vibrieren();
   }
+
+  @override
+  void notfallBestaetigt(String convId) {}
 
   @override
   void notfall(Gespraech g, Nachricht n, String absender) {
@@ -121,6 +125,27 @@ List<Widget> messengerEinstellungen(MessengerEinstellungen e, MessengerDienst d)
           ],
         ),
       ),
+      if (AndroidDienst.moeglich || DesktopMeldungen.aktuell != null)
+        EinstellungsAbschnitt(
+          titel: 'Erreichbarkeit',
+          symbol: Icons.wifi_tethering,
+          erklaerung: 'Meldungen kommen auch bei geschlossener App. Ein Notfall meldet sich alle 2 Minuten, bis du ihn bestätigst.',
+          zeilen: [
+            if (AndroidDienst.moeglich)
+              ValueListenableBuilder<bool>(
+                valueListenable: AndroidDienst.gewuenscht,
+                builder: (_, an, _) => EinstellungsSchalter(
+                  key: const Key('ohne-internet'),
+                  titel: 'Auch ohne Internet erreichbar',
+                  untertitel: 'Hält im WLAN Rosenweg eine eigene Verbindung offen (dauerhafte Meldung, etwas mehr Akku). '
+                      'Sonst kommen Meldungen über Google (FCM). Im Notfall-/Offline-Modus schaltet es sich von selbst ein.',
+                  wert: an,
+                  onChanged: AndroidDienst.setzen,
+                ),
+              ),
+            if (DesktopMeldungen.aktuell != null) const DesktopMeldungenSchalter(),
+          ],
+        ),
       ListenableBuilder(
         listenable: d,
         builder: (_, _) => EinstellungsAbschnitt(

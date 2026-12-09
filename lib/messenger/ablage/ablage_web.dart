@@ -2,4 +2,4 @@
 import 'ablage_basis.dart';
 
 /// Browser: nur im Speicher.
-Future<Ablage> standardAblage() async => SpeicherAblage();
+Future<Ablage> standardAblage({String unterordner = 'messenger'}) async => SpeicherAblage();

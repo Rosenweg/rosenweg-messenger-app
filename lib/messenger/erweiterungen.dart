@@ -67,6 +67,13 @@ class OhneDm implements DmVerschluesselung {
   Future<void> vergessen() async {}
 }
 
+/// Zustellung ueber einen Push-Dienst (FCM, Stufe 1c): nach dem Verbinden
+/// das Geraete-Token beim message-store anmelden, beim Abmelden abmelden.
+abstract class Zustellung {
+  Future<void> verbunden(StoreApi api, String geraetId);
+  Future<void> abmelden(StoreApi api);
+}
+
 /// Hinweise an die Person (Ton, Vibration; ab 1c Systemmeldungen, FCM,
 /// Tray-Zaehler). Die Fenster (Notfall, Ankuendigung) zeigt die Oberflaeche
 /// selbst nach dem Stand des Dienstes.
@@ -82,6 +89,9 @@ abstract class Hinweise {
 
   /// Entwarnung im Notfall-Kanal (sanfter Ton).
   void entwarnung();
+
+  /// Notfall mit „Verstanden“ bestaetigt (Systemmeldung weg).
+  void notfallBestaetigt(String convId);
 
   /// Krisenmodus an/aus (`sys/crisis`).
   void krise(bool aktiv);
@@ -101,6 +111,8 @@ class StilleHinweise implements Hinweise {
   void notfall(Gespraech g, Nachricht n, String absender) {}
   @override
   void entwarnung() {}
+  @override
+  void notfallBestaetigt(String convId) {}
   @override
   void krise(bool aktiv) {}
   @override
