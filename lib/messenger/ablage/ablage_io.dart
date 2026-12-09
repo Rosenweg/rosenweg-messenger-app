@@ -10,7 +10,7 @@ import 'ablage_basis.dart';
 Future<Ablage> standardAblage() async {
   try {
     final d = await getApplicationSupportDirectory();
-    return DateiAblage(Directory('${d.path}${Platform.pathSeparator}messenger'));
+    return OrdnerAblage(Directory('${d.path}${Platform.pathSeparator}messenger'));
   } catch (e) {
     Protokoll.schreiben('Messenger: kein App-Ordner, Verlauf nur im Speicher', e);
     return SpeicherAblage();
@@ -19,8 +19,8 @@ Future<Ablage> standardAblage() async {
 
 /// Eine JSON-Datei je Name; geschrieben wird erst in eine Zwischendatei, dann
 /// umbenannt (kein halber Verlauf nach einem Absturz).
-class DateiAblage implements Ablage {
-  DateiAblage(this.ordner);
+class OrdnerAblage implements Ablage {
+  OrdnerAblage(this.ordner);
   final Directory ordner;
 
   File _datei(String name) => File('${ordner.path}${Platform.pathSeparator}$name.json');

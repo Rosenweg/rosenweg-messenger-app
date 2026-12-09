@@ -14,6 +14,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:rosenweg_basis/rosenweg_basis.dart';
 import 'package:rosenweg_messenger_app/app.dart';
 import 'package:rosenweg_messenger_app/attrappe.dart';
+import 'package:rosenweg_messenger_app/messenger/attrappe.dart';
+import 'package:rosenweg_messenger_app/messenger/aufbau.dart';
+import 'package:rosenweg_messenger_app/messenger/dienst.dart';
 import 'package:rosenweg_messenger_app/seiten/haupt.dart';
 
 final ziel = Platform.environment['RW_FOTO'];
@@ -48,6 +51,8 @@ void main() {
     if (ziel != null) await schriften();
   });
 
+  final dienste = <MessengerDienst>[];
+
   Future<void> zeigen(WidgetTester t, Size groesse, {Phase? phase}) async {
     t.view.physicalSize = groesse * 2;
     t.view.devicePixelRatio = 2;
@@ -55,9 +60,12 @@ void main() {
     final s = RosenwegSitzung(appAngaben, transport: Attrappe());
     await s.starten();
     if (phase != null) s.phase = phase;
-    await t.pumpWidget(RepaintBoundary(child: RosenwegRahmen(sitzung: s, inhalt: (_) => Haupt(sitzung: s))));
+    final d = messengerAttrappe(server: AttrappeServer(antwortVerzoegerung: null));
+    dienste.add(d);
+    await t.pumpWidget(RepaintBoundary(child: RosenwegRahmen(sitzung: s, inhalt: (_) => Haupt(sitzung: s, dienst: d))));
     await t.runAsync(() => precacheImage(appAngaben.logo!, t.element(find.byType(MaterialApp))));
     await t.runAsync(() => precacheImage(const AssetImage('assets/logo/rosenweg-messenger-app-klein.png'), t.element(find.byType(MaterialApp))));
+    await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
     await t.pumpAndSettle();
   }
 
@@ -68,5 +76,10 @@ void main() {
     await foto(t, 'rosenweg-messenger-app-station.png');
     await zeigen(t, const Size(412, 860), phase: Phase.abgemeldet);
     await foto(t, 'rosenweg-messenger-app-anmelden.png');
+    await t.pumpWidget(const SizedBox());
+    for (final d in dienste) {
+      d.dispose();
+    }
+    await t.pump(const Duration(minutes: 5));
   }, skip: ziel == null);
 }

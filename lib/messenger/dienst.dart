@@ -150,8 +150,11 @@ class MessengerDienst extends ChangeNotifier {
     if (_zu) return;
     if (!erzwingen && (stand == DienstStand.live || _verbindetGerade)) return;
     _versuch = 0;
-    _brokerAbgelehnt = 0;
-    if (stand == DienstStand.abgelehnt) _kontoNeu = true;
+    if (stand == DienstStand.abgelehnt) {
+      // von Hand nach einer Ablehnung: neu zaehlen, frischen Zugang holen
+      _kontoNeu = true;
+      _brokerAbgelehnt = 0;
+    }
     _wieder?.cancel();
     await _verbinden();
   }
@@ -818,8 +821,17 @@ class MessengerDienst extends ChangeNotifier {
     konto = null;
   }
 
+  var _entsorgt = false;
+
+  @override
+  void notifyListeners() {
+    // laufende Anfragen koennen nach dispose zurueckkommen
+    if (!_entsorgt) super.notifyListeners();
+  }
+
   @override
   void dispose() {
+    _entsorgt = true;
     _zu = true;
     unawaited(_anhalten());
     unawaited(speicher.sichern());

@@ -17,7 +17,19 @@ Telefon an – in der App gibt es dann kein „Abmelden“.
 
 ## Bedienung
 
-*(Hier beschreiben, was die App kann – Bereiche, wichtigste Abläufe, wer was darf.)*
+- **Chats**: links (Handy: Liste) alle Gruppen, Ankündigungen, den Notfall-Kanal
+  und Direktnachrichten. Oben suchen.
+- **Schreiben**: Enter sendet, Shift+Enter macht eine neue Zeile. Ein Häkchen =
+  gesendet, zwei = angekommen, blau = gelesen.
+- **Nachricht lange drücken** (Desktop: Rechtsklick): Reaktion, Antworten,
+  Kopieren, eigene Nachrichten bearbeiten oder für alle löschen.
+- **Ankündigungen** und **Notfall** schreiben nur Berechtigte; alle lesen mit.
+- **Notfall-Alarm**: erscheint über allem und lässt sich nur mit „Verstanden“
+  schliessen. Bei Entwarnung schliesst er sich selbst.
+- **Krise**: ein rotes Band oben zeigt den Krisenmodus der Siedlung.
+- **Einstellungen** (Konto-Menü): Töne, Vibration, Ankündigungen als Fenster,
+  Stand der Verbindung.
+- Verschlüsselte Direktnachrichten, Bilder und Dateien folgen in der nächsten Fassung.
 
 ## Aktualisieren
 

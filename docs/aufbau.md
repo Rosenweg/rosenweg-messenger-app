@@ -1,0 +1,85 @@
+# Aufbau der Messenger-App
+
+Eine Flutter-App für alle Geräte (Android, iOS, Windows, macOS, Linux, Web). Sie
+ersetzt die PWA (`rosenweg-messenger/pwa`), die Tauri-Hülle (`desktop/`) und die
+Kotlin-App `messages-rosenweg`. Das Protokoll ist 1:1 aus der PWA (`pwa/app.js`)
+und dem message-store (`message-store/server.js`) übernommen – Server und alte
+Apps laufen unverändert weiter, alle sprechen dieselbe Sprache.
+
+## Stufen
+
+| Stufe | Inhalt |
+|---|---|
+| 1a Fundament | Anmeldung, MQTT über WSS, Verlauf, lokale Ablage, Chats, Gruppen/Ankündigungen/Notfall, Häkchen, Reaktionen, Antworten, Bearbeiten, Löschen, Krisenband, Notfall-Alarm |
+| 1b | Ende-zu-Ende-Direktnachrichten (wie `pwa/crypto.js`), Bilder und Dateien bis 25 MB (in DMs verschlüsselt) |
+| 1c | Android: FCM, Vordergrund-Dienst „Auch ohne Internet erreichbar“ (in der Krise automatisch an), Notfall-Wiederholung alle 2 min. Desktop: eigene Verbindung im Hintergrund, Tray mit Zähler, Systemmeldungen, Autostart, nur eine Instanz. iOS: FCM/APNs vorbereitet |
+| 2 | SMS/MMS als Standard-SMS-App auf Android, SMS und Rosenweg-Chats in einer Liste |
+
+## Schichten
+
+```
+lib/messenger/protokoll.dart   reine Protokoll-Typen und -Regeln (kein I/O)
+lib/messenger/zugang.dart      Messenger-Konto: Website-Zugang oder Rosenweg Gerät
+lib/messenger/store_api.dart   REST des message-store (/api/token, /api/history …)
+lib/messenger/mqtt/            MQTT-Verbindung (io: WebSocket, web: Browser-Client)
+lib/messenger/ablage/          Dateien (App-Support/messenger), im Web nur Speicher
+lib/messenger/speicher.dart    lokale Nachrichten, Gespräche, Personen (local-first)
+lib/messenger/erweiterungen.dart  Schnittstellen für spätere Stufen (DM, Hinweise)
+lib/messenger/dienst.dart      MessengerDienst: verbindet alles, ChangeNotifier für die Seiten
+lib/messenger/aufbau.dart      setzt den Dienst für eine RosenwegSitzung zusammen
+lib/messenger/attrappe.dart    Server/Broker/Store-Attrappe für Tests und Vorführung
+lib/seiten/                    Oberfläche (Chats, Gespräch, Meldungen, Einstellungen)
+```
+
+Die Seiten kennen nur `MessengerDienst`. Der Dienst kennt nur Schnittstellen
+(`MessengerZugang`, `StoreApi`, `MessengerTransport`, `Ablage`,
+`DmVerschluesselung`, `Hinweise`); die Tests setzen dort die Attrappe ein.
+
+## Anmeldung
+
+Wie in der Kotlin-App:
+
+1. Basis-Sitzung (`RosenwegSitzung`) liefert das Rosenweg-Token (`rw_app_…`).
+2. `POST /api/messenger/zugang` (Bearer) → `{zugang, geheimnis, token, gueltig_bis, server, …}`.
+   Zugang und Geheimnis liegen im Schlüsselbund (`<ordner>-messenger`).
+3. `POST /api/messenger/zugang/token` erneuert das Messenger-Token (vor Ablauf, bei 401
+   vom message-store einmal erzwungen). 401 = Zugang widerrufen → lokale Daten löschen,
+   Basis-Sitzung abmelden. 403 = abgelehnt. Netzfehler → altes Token weiter verwenden.
+4. Geteiltes Telefon: Rosenweg Gerät liefert das Konto über
+   `RosenwegPlattform.geraetRufen('messenger_konto', arg: paket)`.
+5. Abmelden: `POST /zugang/abmelden`, Schlüsselbund und Ablage leeren.
+
+## Protokoll (Abbildung)
+
+| PWA / Server | App |
+|---|---|
+| `POST /api/token {deviceId}` → `{mqttUsername, token, expiresIn}` | `StoreApi.mqttToken`, `MqttDaten` |
+| MQTT `wss://mqtt.rosenweg4303.ch/mqtt`, Benutzer `msg-<uid>`, Passwort = JWT, Client `app_<deviceId>` | `MqttVerbindungsDaten`, `MqttClientTransport` |
+| Will `presence/<uid>` offline (retained) | `presenceNutzlast` |
+| Abos `<prefix>/msg/#`, `receipt/…`, `control/…`, `typing/…`, `inbox/<uid>`, `keys/<uid>`, `sys/crisis`, `presence/#` | `Topics.abos()` |
+| Senden `<prefix>/msg/<uid>` mit `clientMsgId` | `sendeNutzlast`, Ausgang im Speicher bis zum Echo |
+| `receipt/<conv>/<uid> {msgId,state,ts}` | `quittungsNutzlast`, `Haekchen` |
+| `GET /api/history/:conv?since|before&order=desc` | `aeltereLaden`, `_nachholen` |
+| `POST /read`, `react`, `delete`, `edit` | `MessengerDienst.reagieren/loeschen/bearbeiten` |
+| `control/…` Reaktion/Löschen/Bearbeiten/Gruppen | `ControlEreignis` |
+| `inbox/<uid>` „conversations“ → neues Token, neu verbinden | `InboxArt`, 1,5 s entprellt |
+| `sys/crisis` | Krisenband (`KrisenBand`) |
+| Notfall: `convId notfall` oder `priority emergency`, Entwarnung `clear` / Stoppwort | `istNotfall`, `istEntwarnung`, `MeldungsWache` |
+
+Wiederverbinden mit Wartezeit 2 … 60 s, Token 2 min vor Ablauf erneuern.
+
+## Lokale Ablage
+
+JSON-Dateien je Gespräch (höchstens 2000 Nachrichten), atomar geschrieben,
+300 ms entprellt. Kein sqlite/drift: die CI baut auch Web, ohne Codegenerator,
+und das Lock muss zu Flutter 3.47.5 passen. Gehört die Ablage einer anderen
+Person (`userId`), wird sie geleert. Im Web bleibt alles nur im Speicher.
+
+## Offen / Server
+
+- Rosenweg Gerät muss `messenger_konto` auch für `ch.rosenweg4303.messenger`
+  beantworten (bisher nur `ch.rosenweg4303.messages`).
+- Die Basis gibt keine Geräte-Kennung heraus; die App nimmt eine zufällige
+  Kennung (sha256) für `geraet_kennung`.
+- macOS fragt beim ersten Mal nach dem eigenen Schlüsselbund-Eintrag.
+- Töne in 1a nur System-Klick und Vibration; eigene Töne kommen mit 1c.
