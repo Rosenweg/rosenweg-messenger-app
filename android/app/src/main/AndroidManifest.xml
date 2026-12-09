@@ -136,7 +136,7 @@
         <service android:name="com.android.mms.transaction.TransactionService" />
         <receiver
             android:name=".sms.MmsEmpfang"
-            android:exported="true"
+            android:exported="false"
             android:taskAffinity="com.klinker.android.messaging.MMS_RECEIVED" />
         <receiver
             android:name=".sms.MmsGesendet"

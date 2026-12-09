@@ -24,7 +24,7 @@ class TeilenPruefungTest {
 
     @Test
     fun telefonieAbgelehnt() {
-        for (a in listOf("mms", "sms", "mms-sms")) assertFalse(TeilenPruefung.erlaubt("content", a, paket, true))
+        for (a in listOf("mms", "sms", "mms-sms", "com.android.contacts", "call_log", "com.android.blockednumber", "telephony")) assertFalse(TeilenPruefung.erlaubt("content", a, paket, true))
     }
 
     @Test

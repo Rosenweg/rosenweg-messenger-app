@@ -326,16 +326,13 @@ class SmsKanal(private val activity: Activity, boten: BinaryMessenger) : MethodC
         null
     }
 
-    /** Nur fremde content://-URIs, die uns freigegeben sind (siehe [TeilenPruefung]). */
-    private fun erlaubt(u: Uri, mitFreigabe: Boolean): Boolean {
-        val selbst = try {
-            ctx.checkUriPermission(u, android.os.Process.myPid(), android.os.Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION) ==
-                PackageManager.PERMISSION_GRANTED
-        } catch (_: Exception) {
-            false
-        }
-        return TeilenPruefung.erlaubt(u.scheme, u.authority, ctx.packageName, mitFreigabe || selbst)
-    }
+    /**
+     * Nur fremde content://-URIs, die der Absender per Intent freigegeben hat (siehe [TeilenPruefung]).
+     * Die eigene Leseberechtigung zaehlt bewusst nicht: sonst koennte eine fremde App uns Daten
+     * versenden lassen, die nur wir lesen duerfen (confused deputy).
+     */
+    private fun erlaubt(u: Uri, mitFreigabe: Boolean): Boolean =
+        TeilenPruefung.erlaubt(u.scheme, u.authority, ctx.packageName, mitFreigabe)
 
     private fun datei(u: Uri, typ: String?): Map<String, Any?>? = try {
         var name = u.lastPathSegment ?: "datei"
