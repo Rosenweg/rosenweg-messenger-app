@@ -59,6 +59,8 @@ android {
     buildTypes {
         release {
             signingConfig = signingConfigs.getByName(if (signierDatei != null) "rosenweg" else "debug")
+            // android.*-Ersatzklassen aus mmslib nicht umbenennen (siehe proguard-rules.pro)
+            proguardFiles("proguard-rules.pro")
         }
     }
 }
