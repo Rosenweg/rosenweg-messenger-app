@@ -6,15 +6,23 @@ import 'package:rosenweg_basis/rosenweg_basis.dart';
 
 import '../messenger/dienst.dart';
 import '../messenger/protokoll.dart';
+import '../sms/sms_dienst.dart';
 import 'gespraech.dart';
 import 'neuer_chat.dart';
+import 'sms_gespraech.dart';
+import 'sms_verwaltung.dart';
+
+/// Kennung eines SMS-Gespraechs in der gemeinsamen Liste (`sms:<thread>`).
+int? smsThread(String id) => id.startsWith('sms:') ? int.tryParse(id.substring(4)) : null;
 
 /// Liste links, Chat rechts (ab 840 px), sonst Liste → Chat als Seite.
 /// [oeffnen]: Chat von aussen oeffnen (Tipp auf eine Systemmeldung).
+/// [sms]: SMS/MMS (Android, geteiltes Telefon) – in derselben Liste.
 class ChatsSeite extends StatefulWidget {
-  const ChatsSeite({super.key, required this.dienst, this.oeffnen});
+  const ChatsSeite({super.key, required this.dienst, this.oeffnen, this.sms});
   final MessengerDienst dienst;
   final Stream<String>? oeffnen;
+  final SmsDienst? sms;
 
   @override
   State<ChatsSeite> createState() => _ChatsSeiteState();
@@ -40,6 +48,11 @@ class _ChatsSeiteState extends State<ChatsSeite> {
   }
 
   String _titel(String id) {
+    final t = smsThread(id);
+    if (t != null) {
+      final g = widget.sms?.gespraech(t);
+      return g == null ? 'SMS' : widget.sms!.titel(g);
+    }
     final g = dienst.speicher.gespraech(id);
     return g == null ? '' : dienst.titel(g);
   }
@@ -53,6 +66,8 @@ class _ChatsSeiteState extends State<ChatsSeite> {
         _start = id;
         _stand++;
       });
+    } else if (smsThread(id) != null && widget.sms != null) {
+      unawaited(smsGespraechSeite(context, widget.sms!, smsThread(id)!));
     } else {
       unawaited(nav.push(MaterialPageRoute<void>(
         builder: (c) => Scaffold(appBar: AppBar(title: Text(_titel(id))), body: GespraechsAnsicht(dienst: dienst, convId: id)),
@@ -67,15 +82,18 @@ class _ChatsSeiteState extends State<ChatsSeite> {
         listeBreite: 380,
         maxBreite: 1400,
         leerText: 'Chat auswählen',
-        liste: (context, gewaehlt, waehlen) => GespraechsListe(dienst: dienst, gewaehlt: gewaehlt, waehlen: waehlen),
-        detail: (context, id) => GespraechsAnsicht(dienst: dienst, convId: id),
+        liste: (context, gewaehlt, waehlen) => GespraechsListe(dienst: dienst, sms: widget.sms, gewaehlt: gewaehlt, waehlen: waehlen),
+        detail: (context, id) => smsThread(id) != null && widget.sms != null
+            ? SmsGespraechsAnsicht(key: ValueKey(id), sms: widget.sms!, threadId: smsThread(id)!)
+            : GespraechsAnsicht(dienst: dienst, convId: id),
         detailTitel: _titel,
       );
 }
 
 class GespraechsListe extends StatefulWidget {
-  const GespraechsListe({super.key, required this.dienst, required this.gewaehlt, required this.waehlen});
+  const GespraechsListe({super.key, required this.dienst, required this.gewaehlt, required this.waehlen, this.sms});
   final MessengerDienst dienst;
+  final SmsDienst? sms;
   final String? gewaehlt;
   final void Function(String convId) waehlen;
 
@@ -92,14 +110,56 @@ class _GespraechsListeState extends State<GespraechsListe> {
     super.dispose();
   }
 
+  /// Rosenweg-Chats und SMS in einer Liste, neueste oben; angeheftete SMS zuerst.
+  List<({String id, DateTime zeit, Widget Function(bool gewaehlt) zeile})> _eintraege(String q) {
+    final d = widget.dienst;
+    final sms = widget.sms;
+    final l = <({String id, DateTime zeit, Widget Function(bool gewaehlt) zeile})>[];
+    final rw = d.gespraeche.where((g) => q.isEmpty || d.titel(g).toLowerCase().contains(q)).toList();
+    for (var i = 0; i < rw.length; i++) {
+      final g = rw[i];
+      l.add((
+        id: g.id,
+        zeit: d.speicher.letzte(g.id)?.zeit ?? DateTime.fromMillisecondsSinceEpoch(0),
+        zeile: (w) => GespraechsZeile(dienst: d, gespraech: g, gewaehlt: w, onTap: () => widget.waehlen(g.id)),
+      ));
+    }
+    if (sms != null && sms.an) {
+      for (final g in sms.gespraeche) {
+        if (q.isNotEmpty && !sms.titel(g).toLowerCase().contains(q) && !g.adressen.any((a) => a.contains(q))) continue;
+        final angeheftet = sms.angeheftet.contains(g.id);
+        l.add((
+          id: g.listenId,
+          // angeheftete ganz oben (wie im Fork)
+          zeit: angeheftet ? DateTime(9999).add(Duration(milliseconds: sms.zeit(g).millisecondsSinceEpoch ~/ 1000)) : sms.zeit(g),
+          zeile: (w) => SmsZeile(sms: sms, gespraech: g, gewaehlt: w, onTap: () => widget.waehlen(g.listenId)),
+        ));
+      }
+      l.sort((a, b) => b.zeit.compareTo(a.zeit));
+    }
+    return l;
+  }
+
+  Future<void> _neu(String w) async {
+    final d = widget.dienst;
+    if (w == 'rw') {
+      final id = await neuerChat(context, d);
+      if (id != null) widget.waehlen(id);
+    } else if (widget.sms != null && mounted) {
+      await smsListenAktion(context, widget.sms!, w);
+    }
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-        listenable: Listenable.merge([widget.dienst, _suche]),
+        listenable: Listenable.merge([widget.dienst, _suche, ?widget.sms]),
         builder: (context, _) {
           final d = widget.dienst;
+          final sms = widget.sms;
+          final smsAn = sms != null && sms.an;
           final q = _suche.text.trim().toLowerCase();
-          final alle = d.gespraeche;
-          final l = q.isEmpty ? alle : alle.where((g) => d.titel(g).toLowerCase().contains(q)).toList();
+          final leer = d.gespraeche.isEmpty && !(smsAn && sms.gespraeche.isNotEmpty);
+          final l = _eintraege(q);
           return Column(children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 10, 4, 6),
@@ -115,19 +175,28 @@ class _GespraechsListeState extends State<GespraechsListe> {
                     ),
                   ),
                 ),
-                if (d.dmMoeglich)
+                if (smsAn)
+                  PopupMenuButton<String>(
+                    key: const Key('neu-menue'),
+                    tooltip: 'Neuer Chat',
+                    icon: const Icon(Icons.add_comment_outlined),
+                    onSelected: _neu,
+                    itemBuilder: (_) => [
+                      if (d.dmMoeglich)
+                        const PopupMenuItem(value: 'rw', child: ListTile(leading: Icon(Icons.forum_outlined), title: Text('Neuer Rosenweg-Chat'))),
+                      ...smsListenMenue(sms),
+                    ],
+                  )
+                else if (d.dmMoeglich)
                   IconButton(
                     tooltip: 'Neuer Chat',
                     icon: const Icon(Icons.add_comment_outlined),
-                    onPressed: () async {
-                      final id = await neuerChat(context, d);
-                      if (id != null) widget.waehlen(id);
-                    },
+                    onPressed: () => _neu('rw'),
                   ),
               ]),
             ),
             Expanded(
-              child: alle.isEmpty
+              child: leer
                   ? (d.stand == DienstStand.verbinde || d.stand == DienstStand.start
                       ? const LadeAnzeige(text: 'Chats werden geladen …')
                       : const Center(child: Padding(padding: EdgeInsets.all(24), child: Text('Noch keine Chats.'))))
@@ -135,12 +204,7 @@ class _GespraechsListeState extends State<GespraechsListe> {
                       ? const Center(child: Text('Kein Chat gefunden.'))
                       : ListView.builder(
                           itemCount: l.length,
-                          itemBuilder: (context, i) => GespraechsZeile(
-                            dienst: d,
-                            gespraech: l[i],
-                            gewaehlt: l[i].id == widget.gewaehlt,
-                            onTap: () => widget.waehlen(l[i].id),
-                          ),
+                          itemBuilder: (context, i) => l[i].zeile(l[i].id == widget.gewaehlt),
                         ),
             ),
           ]);

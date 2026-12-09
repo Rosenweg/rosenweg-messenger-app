@@ -1,4 +1,5 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Scannen und Foto (rosenweg_basis); NFC fuer die Rosenweg-Karte bringt die Basis mit -->
@@ -13,6 +14,22 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <!-- Stufe 2: SMS/MMS als Standard-SMS-App, nur auf geteilten Rosenweg-Telefonen
+         (lib/sms, android/.../sms/SmsModus.kt). Auf privaten Telefonen sind die
+         SMS-Bausteine per PackageManager aus und es wird nichts davon angefragt. -->
+    <uses-permission android:name="android.permission.READ_SMS" />
+    <uses-permission android:name="android.permission.SEND_SMS" />
+    <uses-permission android:name="android.permission.RECEIVE_SMS" />
+    <uses-permission android:name="android.permission.RECEIVE_MMS" />
+    <uses-permission android:name="android.permission.RECEIVE_WAP_PUSH" />
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+    <!-- geplante Nachrichten: genauer Wecker (ab 13 ohne Freigabe, wie im Fork) -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
     <application
         android:label="Rosenweg Messenger (Vorschau)"
         android:name="${applicationName}"
@@ -51,6 +68,104 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+        <!-- SMS-Weg (sms:/smsto:/mms:/mmsto:): fuer die Rolle "Standard-SMS-App" noetig.
+             Privat per PackageManager aus (SmsModus.BAUSTEINE). -->
+        <activity-alias
+            android:name=".SmsEingang"
+            android:exported="true"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.SENDTO" />
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="sms" />
+                <data android:scheme="smsto" />
+                <data android:scheme="mms" />
+                <data android:scheme="mmsto" />
+            </intent-filter>
+        </activity-alias>
+        <!-- Teilen an einen Chat (SMS auf geteilten Telefonen, sonst nur Rosenweg-Chats): immer an -->
+        <activity-alias
+            android:name=".Teilen"
+            android:exported="true"
+            android:label="Rosenweg Messenger"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity-alias>
+        <receiver
+            android:name=".sms.SmsEmpfang"
+            android:exported="true"
+            android:permission="android.permission.BROADCAST_SMS">
+            <intent-filter>
+                <action android:name="android.provider.Telephony.SMS_DELIVER" />
+            </intent-filter>
+        </receiver>
+        <receiver
+            android:name="com.android.mms.transaction.PushReceiver"
+            android:exported="true"
+            android:permission="android.permission.BROADCAST_WAP_PUSH">
+            <intent-filter>
+                <action android:name="android.provider.Telephony.WAP_PUSH_DELIVER" />
+                <data android:mimeType="application/vnd.wap.mms-message" />
+                <data android:mimeType="application/vnd.wap.sic" />
+            </intent-filter>
+        </receiver>
+        <service
+            android:name=".sms.KopflosSenden"
+            android:exported="true"
+            android:permission="android.permission.SEND_RESPOND_VIA_MESSAGE">
+            <intent-filter>
+                <action android:name="android.intent.action.RESPOND_VIA_MESSAGE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="sms" />
+                <data android:scheme="smsto" />
+                <data android:scheme="mms" />
+                <data android:scheme="mmsto" />
+            </intent-filter>
+        </service>
+        <service android:name="com.android.mms.transaction.TransactionService" />
+        <receiver
+            android:name=".sms.MmsEmpfang"
+            android:exported="false"
+            android:taskAffinity="com.klinker.android.messaging.MMS_RECEIVED" />
+        <receiver
+            android:name=".sms.MmsGesendet"
+            android:exported="false"
+            android:taskAffinity="com.klinker.android.messaging.MMS_SENT" />
+        <receiver android:name=".sms.SmsGesendet" android:exported="false" />
+        <receiver android:name=".sms.SmsZugestellt" android:exported="false" />
+        <receiver android:name=".sms.MeldungAktion" android:exported="false" />
+        <receiver android:name=".sms.GeplantWecker" android:exported="false" />
+        <receiver
+            android:name=".sms.GeplantNeuStellen"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
+        <!-- bleibt immer an: stellt die SMS-Bausteine nach Modus an oder aus -->
+        <receiver
+            android:name=".sms.SmsModusEmpfang"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.provider.action.DEFAULT_SMS_PACKAGE_CHANGED" />
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
         <!-- FCM: Kanal fuer Meldungen, die Google selbst zeigt (die App schickt nur Daten) -->
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_channel_id"
@@ -69,6 +184,15 @@
 
          In particular, this is used by the Flutter engine in io.flutter.plugin.text.ProcessTextPlugin. -->
     <queries>
+        <!-- geteiltes Telefon: Rosenweg Geraet (SmsModus.geraetDa) -->
+        <provider android:authorities="ch.rosenweg4303.telefon.anlage" />
+        <intent>
+            <action android:name="android.intent.action.DIAL" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.INSERT_OR_EDIT" />
+            <data android:mimeType="vnd.android.cursor.item/contact" />
+        </intent>
         <!-- Browser fuer die Anmeldeseite (Custom Tabs, Android 11+) -->
         <intent>
             <action android:name="android.intent.action.VIEW" />
