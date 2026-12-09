@@ -5,7 +5,7 @@ publish_to: 'none'
 # version: x.y.z+Baunummer. Ein Merge auf main mit einer NEUEN Version (Tag
 # vx.y.z gibt es noch nicht) baut alle Plattformen und veroeffentlicht sie
 # (GitHub-Release, /apps). Unveraenderte Version = nur CI, kein Release.
-version: 2.0.1+74
+version: 2.0.2+75
 
 environment:
   sdk: ^3.13.4
@@ -22,7 +22,7 @@ dependencies:
     git:
       url: https://github.com/Rosenweg/rosenweg-basis.git
       # fester Tag (mit Updater und iOS-MainActor-Fix); neue Basis = neuer Tag
-      ref: v0.13.0
+      ref: v0.13.1
   # Messenger (Stufe 1a): MQTT ueber WSS mit dem Messenger-JWT, REST am
   # message-store und der Website (Zugang), lokaler Speicher im App-Ordner.
   # Gleiche Versionen wie in rosenweg_basis (kein zusaetzliches Paket).
