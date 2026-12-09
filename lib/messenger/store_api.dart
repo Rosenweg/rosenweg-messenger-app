@@ -1,0 +1,189 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+/// REST am message-store (`https://chat.rosenweg4303.ch/api/…`, Bearer =
+/// Messenger-Token). Pfade und Felder wie message-store/server.js.
+library;
+
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+import 'package:rosenweg_basis/rosenweg_basis.dart';
+
+import 'protokoll.dart';
+import 'zugang.dart';
+
+/// Broker-Zugang aus `POST /api/token`.
+class MqttDaten {
+  const MqttDaten({required this.benutzer, required this.passwort, required this.gilt});
+
+  /// `msg-<uid>` bzw. eigenes Handy `msg-<uid>-z<mz>` (mqttUsername).
+  final String benutzer;
+
+  /// Das MQTT-JWT (nur als Passwort, Mosquitto loggt Passwoerter nie).
+  final String passwort;
+  final Duration gilt;
+}
+
+/// Eine Person aus `GET /api/directory`.
+class Person {
+  const Person({required this.id, this.name, this.email, this.stweg, this.avatar});
+  final String id;
+  final String? name;
+  final String? email;
+  final String? stweg;
+
+  /// data:-URL oder null.
+  final String? avatar;
+
+  String get anzeige => (name?.isNotEmpty ?? false) ? name! : ((email?.isNotEmpty ?? false) ? email! : 'Unbekannt');
+
+  factory Person.ausJson(Map j) => Person(
+        id: '${j['id']}',
+        name: j['name'] as String?,
+        email: j['email'] as String?,
+        stweg: j['stweg']?.toString(),
+        avatar: j['avatar'] as String?,
+      );
+
+  Map<String, dynamic> zuJson() => {'id': id, 'name': name, 'email': email, 'stweg': stweg, 'avatar': avatar};
+}
+
+/// Eine Seite Verlauf.
+typedef VerlaufSeite = ({List<Nachricht> nachrichten, bool mehr});
+
+/// Der message-store hat das (frische) Token abgelehnt.
+class StoreAbgelehnt implements Exception {
+  StoreAbgelehnt(this.status);
+  final int status;
+  @override
+  String toString() => 'Der Messenger-Server lehnt den Zugang ab ($status).';
+}
+
+abstract class StoreApi {
+  /// `POST /api/token {deviceId}`.
+  Future<MqttDaten> mqttToken(String geraetId);
+
+  /// `GET /api/conversations`.
+  Future<List<Gespraech>> gespraeche();
+
+  /// `GET /api/history/:conv`: vorwaerts ab [seit] (aelteste zuerst), sonst die
+  /// neueste Seite (`order=desc`) bzw. vor [vor].
+  Future<VerlaufSeite> verlauf(String convId, {int? seit, int? vor, int limit = 100});
+
+  /// `POST /api/conversations/:id/read`.
+  Future<void> gelesen(String convId);
+
+  /// `POST /api/messages/:conv/react {clientMsgId, emoji, op}`.
+  Future<void> reagieren(String convId, String clientMsgId, String emoji, {required bool hinzu});
+
+  /// `POST /api/messages/:conv/delete {clientMsgId}`.
+  Future<void> loeschen(String convId, String clientMsgId);
+
+  /// `POST /api/messages/:conv/edit {clientMsgId, body}` (nicht in DMs).
+  Future<void> bearbeiten(String convId, String clientMsgId, String text);
+
+  /// `GET /api/directory` (ohne sich selbst).
+  Future<List<Person>> verzeichnis();
+}
+
+class HttpStoreApi implements StoreApi {
+  HttpStoreApi(this.zugang, {http.Client? client}) : _http = client ?? http.Client();
+  final MessengerZugang zugang;
+  final http.Client _http;
+
+  Future<Object?> _anfrage(String methode, String pfad, [Object? koerper]) async {
+    var k = await zugang.holen();
+    var r = await _einmal(k, methode, pfad, koerper);
+    if (r.statusCode == 401) {
+      // einmal mit frischem Token, dann ehrlich melden
+      k = await zugang.holen(erzwingen: true);
+      r = await _einmal(k, methode, pfad, koerper);
+      if (r.statusCode == 401) throw StoreAbgelehnt(401);
+    }
+    Object? j;
+    try {
+      j = r.body.isEmpty ? null : jsonDecode(utf8.decode(r.bodyBytes));
+    } catch (_) {
+      if (r.statusCode >= 500 || r.statusCode < 200) throw ServerNichtErreichbar();
+      j = null;
+    }
+    if (r.statusCode >= 200 && r.statusCode < 300) return j;
+    final text = j is Map && j['error'] is String ? j['error'] as String : 'Messenger-Server: Fehler ${r.statusCode}';
+    if (r.statusCode == 403) throw KeineBerechtigung(text, j);
+    if (r.statusCode >= 502 && r.statusCode <= 504) throw ServerNichtErreichbar();
+    throw ApiFehler(r.statusCode, text, j);
+  }
+
+  Future<http.Response> _einmal(MessengerKonto k, String methode, String pfad, Object? koerper) {
+    final rq = http.Request(methode, Uri.parse('${k.server}$pfad'))
+      ..headers['Authorization'] = 'Bearer ${k.token}'
+      ..headers['Accept'] = 'application/json';
+    if (koerper != null) {
+      rq.headers['Content-Type'] = 'application/json; charset=utf-8';
+      rq.body = jsonEncode(koerper);
+    }
+    return _http.send(rq).then(http.Response.fromStream).timeout(const Duration(seconds: 20));
+  }
+
+  static String _c(String id) => Uri.encodeComponent(id);
+
+  @override
+  Future<MqttDaten> mqttToken(String geraetId) async {
+    final j = await _anfrage('POST', '/api/token', {'deviceId': geraetId});
+    if (j is! Map || j['token'] is! String) throw ApiFehler(200, 'MQTT-Token: unerwartete Antwort');
+    final token = j['token'] as String;
+    final sek = (j['expiresIn'] as num?)?.toInt() ?? 3600;
+    final sub = JwtInhalt.lesen(token)?.sub ?? '${j['username']}';
+    return MqttDaten(
+      benutzer: j['mqttUsername'] is String ? j['mqttUsername'] as String : 'msg-$sub',
+      passwort: token,
+      gilt: Duration(seconds: sek),
+    );
+  }
+
+  @override
+  Future<List<Gespraech>> gespraeche() async {
+    final j = await _anfrage('GET', '/api/conversations');
+    final l = j is Map ? j['conversations'] : null;
+    return [for (final x in (l is List ? l : const [])) if (x is Map<String, dynamic>) Gespraech.ausJson(x)];
+  }
+
+  @override
+  Future<VerlaufSeite> verlauf(String convId, {int? seit, int? vor, int limit = 100}) async {
+    final q = <String, String>{'limit': '$limit'};
+    if (seit != null) {
+      q['since'] = '$seit';
+    } else if (vor != null) {
+      q['before'] = '$vor';
+    } else {
+      q['order'] = 'desc';
+    }
+    final j = await _anfrage('GET', '/api/history/${_c(convId)}?${Uri(queryParameters: q).query}');
+    final l = j is Map ? j['messages'] : null;
+    return (
+      nachrichten: [for (final x in (l is List ? l : const [])) if (x is Map<String, dynamic>) Nachricht.ausVerlauf(x)],
+      mehr: j is Map && j['hasMore'] == true,
+    );
+  }
+
+  @override
+  Future<void> gelesen(String convId) => _anfrage('POST', '/api/conversations/${_c(convId)}/read');
+
+  @override
+  Future<void> reagieren(String convId, String clientMsgId, String emoji, {required bool hinzu}) =>
+      _anfrage('POST', '/api/messages/${_c(convId)}/react', {'clientMsgId': clientMsgId, 'emoji': emoji, 'op': hinzu ? 'add' : 'remove'});
+
+  @override
+  Future<void> loeschen(String convId, String clientMsgId) =>
+      _anfrage('POST', '/api/messages/${_c(convId)}/delete', {'clientMsgId': clientMsgId});
+
+  @override
+  Future<void> bearbeiten(String convId, String clientMsgId, String text) =>
+      _anfrage('POST', '/api/messages/${_c(convId)}/edit', {'clientMsgId': clientMsgId, 'body': text});
+
+  @override
+  Future<List<Person>> verzeichnis() async {
+    final j = await _anfrage('GET', '/api/directory');
+    final l = j is Map ? j['users'] : (j is List ? j : null);
+    return [for (final x in (l is List ? l : const [])) if (x is Map) Person.ausJson(x)];
+  }
+}
