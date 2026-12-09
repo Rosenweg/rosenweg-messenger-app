@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Rosenweg Messenger (Vorschau)
+Comment=Der Chat der Siedlung Rosenweg: Gruppen, Ankündigungen, Notfall-Kanal und verschlüsselte Direktnachrichten – auch ohne Internet im WLAN.
+Exec=rosenweg-messenger-app
+# Name im Symbol-Thema (hicolor), kein Pfad.
+Icon=rosenweg-messenger-app
+Terminal=false
+# Dateiname = GTK-Anwendungskennung (APPLICATION_ID in linux/CMakeLists.txt).
+StartupWMClass=ch.rosenweg4303.messenger
+# Kategorie "Rosenweg" im Startmenue der Stationen (os-stationen 60-programme.sh)
+Categories=Office;Utility;
+Keywords=Rosenweg;
