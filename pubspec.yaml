@@ -50,10 +50,15 @@ dev_dependencies:
 # die CRT bricht dann mit abort() ab (0xC0000409) - die App ist beim Start weg,
 # wenn der Meldungsdienst nicht erreichbar ist (z. B. CI-Runner als Dienst).
 # Upstream offen: MaikuB/flutter_local_notifications#2813/#2850/#2851.
+# Ueber git (Tag in diesem Repo) statt path: der CI-Workflow verbietet
+# path-Eintraege in pubspec.lock. Aenderung am Patch = neuer Tag.
 # Entfernen, sobald eine veroeffentlichte Version das abfaengt.
 dependency_overrides:
   flutter_local_notifications_windows:
-    path: third_party/flutter_local_notifications_windows
+    git:
+      url: https://github.com/Rosenweg/rosenweg-messenger-app.git
+      path: third_party/flutter_local_notifications_windows
+      ref: fln-windows-3.1.1-rosenweg.1
 
 flutter:
   uses-material-design: true

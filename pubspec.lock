@@ -410,8 +410,10 @@ packages:
     dependency: "direct overridden"
     description:
       path: "third_party/flutter_local_notifications_windows"
-      relative: true
-    source: path
+      ref: "fln-windows-3.1.1-rosenweg.1"
+      resolved-ref: f0a3a7747910f806ff4a23a412d5adb4131b5b44
+      url: "https://github.com/Rosenweg/rosenweg-messenger-app.git"
+    source: git
     version: "3.1.1"
   flutter_localizations:
     dependency: transitive
