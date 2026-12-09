@@ -45,6 +45,16 @@ dev_dependencies:
     sdk: flutter
   flutter_lints: ^6.0.0
 
+# Windows-Teil der Systemmeldungen mit Absturz-Fix (third_party/, Stand 3.1.1):
+# im Original laeuft eine WinRT-Ausnahme aus init()/show() ueber die FFI-Grenze,
+# die CRT bricht dann mit abort() ab (0xC0000409) - die App ist beim Start weg,
+# wenn der Meldungsdienst nicht erreichbar ist (z. B. CI-Runner als Dienst).
+# Upstream offen: MaikuB/flutter_local_notifications#2813/#2850/#2851.
+# Entfernen, sobald eine veroeffentlichte Version das abfaengt.
+dependency_overrides:
+  flutter_local_notifications_windows:
+    path: third_party/flutter_local_notifications_windows
+
 flutter:
   uses-material-design: true
   # Logo fuer Anmeldeschirm, "Über" und Titelleiste (assets/logo/erzeugen.sh)
