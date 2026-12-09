@@ -1,9 +1,9 @@
 {
   "_hinweis": "Eintrag fuer das App-Register (Rosenweg/Website apps-register.json, Abschnitt 'apps', Schluessel = 'app'). Erst damit nimmt die Anlage Releases dieses Repos an. Logo: assets/logo/rosenweg-messenger-app-192.png nach www img/apps/rosenweg-messenger-app.png.",
   "app": "messenger-app",
-  "name": "Rosenweg Messenger (Vorschau)",
+  "name": "Rosenweg Messenger",
   "repo": "Rosenweg/rosenweg-messenger-app",
-  "paket": "ch.rosenweg4303.messenger",
+  "paket": "ch.rosenweg4303.messages",
   "logo": "/img/apps/rosenweg-messenger-app.png",
   "reihenfolge": 100,
   "text": "Der Chat der Siedlung Rosenweg: Gruppen, Ankündigungen, Notfall-Kanal und verschlüsselte Direktnachrichten – auch ohne Internet im WLAN.",
