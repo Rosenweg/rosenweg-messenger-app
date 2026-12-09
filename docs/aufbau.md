@@ -25,6 +25,8 @@ lib/messenger/mqtt/            MQTT-Verbindung (io: WebSocket, web: Browser-Clie
 lib/messenger/ablage/          Dateien (App-Support/messenger), im Web nur Speicher
 lib/messenger/speicher.dart    lokale Nachrichten, Gespräche, Personen (local-first)
 lib/messenger/erweiterungen.dart  Schnittstellen für spätere Stufen (DM, Hinweise)
+lib/messenger/e2e/krypto.dart  Ende-zu-Ende wie pwa/crypto.js (pointycastle, auch Web)
+lib/messenger/e2e/dm.dart      Geräteschlüssel, Schlüssel der Gegenseite, Verlaufsabgleich
 lib/messenger/dienst.dart      MessengerDienst: verbindet alles, ChangeNotifier für die Seiten
 lib/messenger/aufbau.dart      setzt den Dienst für eine RosenwegSitzung zusammen
 lib/messenger/attrappe.dart    Server/Broker/Store-Attrappe für Tests und Vorführung
@@ -68,6 +70,29 @@ Wie in der Kotlin-App:
 
 Wiederverbinden mit Wartezeit 2 … 60 s, Token 2 min vor Ablauf erneuern.
 
+## Ende-zu-Ende (Stufe 1b)
+
+Byte für Byte wie `pwa/crypto.js` (`ecdh-p256-aesgcm-v1`); `test/krypto_test.dart`
+prüft gegen einen Vektor aus WebCrypto (Node), die Gegenrichtung lässt sich mit
+`RW_E2E_AUS=<datei>` ausgeben und in Node entschlüsseln.
+
+| PWA | App |
+|---|---|
+| Schlüsselpaar in IndexedDB, an die Geräte-ID gebunden | privater Skalar im Schlüsselbund (`messenger_e2e`), an die Geräte-ID gebunden; andere ID = neues Paar |
+| `POST /api/devices` mit `sigPubkey`, bei `sigBind: required` Besitzbeweis | `E2eDm._anmelden`, `sigBindBeweis` |
+| `encryptDM` an alle Geräte beider Seiten (`/api/keys/<uid>`) | `dmVerschluesseln`, Schlüssel 60 s zwischengelagert |
+| Antwort-Vorschau in DMs neutral („Antwort“) | gleich |
+| `RWMEDIA1|{t,m}`, Bytes AES-GCM, `X-Encrypted: 1` | `medienKlartext`, `MessengerDienst.medienSenden` |
+| `syncDevices`: anfragen, prüfen, Backfill holen, nachschieben (Wasserzeichen) | `E2eDm.abgleichen` (nach Verbindung, alle 5 min, bei `keys/<uid>`) |
+| Verlaufsanfrage mit `window.confirm`, ECDSA-Signatur (p1363) | Fenster in `MeldungsWache`, `E2eDm.entscheiden` |
+
+Die Klartexte entschlüsselter DMs liegen nur in der lokalen Ablage dieses
+Geräts; beim Abmelden oder Widerruf werden Ablage und Geräteschlüssel gelöscht.
+
+Medien bis 25 MB: Foto (Handy-Kamera), Bild, Datei, Ziehen und Ablegen
+(Desktop/Web). Bilder in der Blase, gross mit Zoom, Speichern und Teilen;
+Dateien öffnen/speichern über die Basis.
+
 ## Lokale Ablage
 
 JSON-Dateien je Gespräch (höchstens 2000 Nachrichten), atomar geschrieben,
@@ -83,3 +108,7 @@ Person (`userId`), wird sie geleert. Im Web bleibt alles nur im Speicher.
   Kennung (sha256) für `geraet_kennung`.
 - macOS fragt beim ersten Mal nach dem eigenen Schlüsselbund-Eintrag.
 - Töne in 1a nur System-Klick und Vibration; eigene Töne kommen mit 1c.
+- Bilder aus der Zwischenablage einfügen (PWA: Einfügen) fehlt: dafür bräuchte es
+  ein weiteres Paket (Zwischenablage mit Bildern).
+- Die Geräteliste der PWA mit „Verlauf übertragen“ von Hand fehlt; der
+  automatische Abgleich deckt denselben Weg ab.

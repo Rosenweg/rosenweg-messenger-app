@@ -4,6 +4,7 @@
 library;
 
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 import 'package:rosenweg_basis/rosenweg_basis.dart';
@@ -83,6 +84,18 @@ abstract class StoreApi {
 
   /// `GET /api/directory` (ohne sich selbst).
   Future<List<Person>> verzeichnis();
+
+  /// `POST /api/conversations {kind, title?, memberIds}` → neues Gespraech.
+  Future<Gespraech?> anlegen({required String art, required List<String> mitglieder, String? titel});
+
+  /// Beliebiger JSON-Aufruf (Geraete, Schluessel, Verlaufsabgleich).
+  Future<Object?> json(String methode, String pfad, [Object? koerper]);
+
+  /// `POST /api/media/:conv` (roh) → `mediaId`. [verschluesselt] = DM-Chiffrat.
+  Future<String> hochladen(String convId, Uint8List bytes, {required String name, required String typ, required bool verschluesselt});
+
+  /// `GET /api/media/:id` → Bytes (in DMs Chiffrat).
+  Future<Uint8List> herunterladen(String mediaId);
 }
 
 class HttpStoreApi implements StoreApi {
@@ -113,15 +126,61 @@ class HttpStoreApi implements StoreApi {
     throw ApiFehler(r.statusCode, text, j);
   }
 
-  Future<http.Response> _einmal(MessengerKonto k, String methode, String pfad, Object? koerper) {
+  Future<http.Response> _einmal(MessengerKonto k, String methode, String pfad, Object? koerper,
+      {Map<String, String> kopf = const {}, Duration zeit = const Duration(seconds: 20)}) {
     final rq = http.Request(methode, Uri.parse('${k.server}$pfad'))
       ..headers['Authorization'] = 'Bearer ${k.token}'
-      ..headers['Accept'] = 'application/json';
-    if (koerper != null) {
+      ..headers['Accept'] = 'application/json'
+      ..headers.addAll(kopf);
+    if (koerper is Uint8List) {
+      rq.headers['Content-Type'] = 'application/octet-stream';
+      rq.bodyBytes = koerper;
+    } else if (koerper != null) {
       rq.headers['Content-Type'] = 'application/json; charset=utf-8';
       rq.body = jsonEncode(koerper);
     }
-    return _http.send(rq).then(http.Response.fromStream).timeout(const Duration(seconds: 20));
+    return _http.send(rq).then(http.Response.fromStream).timeout(zeit);
+  }
+
+  /// Roh (Medien): einmal mit frischem Token wiederholen wie [_anfrage].
+  Future<http.Response> _roh(String methode, String pfad, Object? koerper, Map<String, String> kopf) async {
+    const zeit = Duration(minutes: 5);
+    var k = await zugang.holen();
+    var r = await _einmal(k, methode, pfad, koerper, kopf: kopf, zeit: zeit);
+    if (r.statusCode == 401) {
+      k = await zugang.holen(erzwingen: true);
+      r = await _einmal(k, methode, pfad, koerper, kopf: kopf, zeit: zeit);
+      if (r.statusCode == 401) throw StoreAbgelehnt(401);
+    }
+    if (r.statusCode == 403) throw KeineBerechtigung('Kein Zugriff auf diese Datei.');
+    if (r.statusCode >= 502 && r.statusCode <= 504) throw ServerNichtErreichbar();
+    if (r.statusCode < 200 || r.statusCode >= 300) throw ApiFehler(r.statusCode, 'Datei: Fehler ${r.statusCode}');
+    return r;
+  }
+
+  @override
+  Future<Object?> json(String methode, String pfad, [Object? koerper]) => _anfrage(methode, pfad, koerper);
+
+  @override
+  Future<String> hochladen(String convId, Uint8List bytes, {required String name, required String typ, required bool verschluesselt}) async {
+    final r = await _roh('POST', '/api/media/${_c(convId)}', bytes, {
+      'X-Filename': Uri.encodeComponent(name.isEmpty ? 'datei' : name),
+      'X-Mime': typ,
+      'X-Encrypted': verschluesselt ? '1' : '0',
+    });
+    final j = jsonDecode(utf8.decode(r.bodyBytes));
+    if (j is! Map || j['mediaId'] == null) throw ApiFehler(r.statusCode, 'Hochladen: unerwartete Antwort');
+    return '${j['mediaId']}';
+  }
+
+  @override
+  Future<Uint8List> herunterladen(String mediaId) async => (await _roh('GET', '/api/media/${_c(mediaId)}', null, const {})).bodyBytes;
+
+  @override
+  Future<Gespraech?> anlegen({required String art, required List<String> mitglieder, String? titel}) async {
+    final j = await _anfrage('POST', '/api/conversations', {'kind': art, 'title': ?titel, 'memberIds': mitglieder});
+    final g = j is Map ? j['conversation'] : null;
+    return g is Map<String, dynamic> ? Gespraech.ausJson(g) : null;
   }
 
   static String _c(String id) => Uri.encodeComponent(id);

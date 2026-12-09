@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import 'dart:async';
 
+import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:rosenweg_basis/rosenweg_basis.dart';
@@ -8,6 +9,7 @@ import 'package:rosenweg_basis/rosenweg_basis.dart';
 import '../messenger/dienst.dart';
 import '../messenger/protokoll.dart';
 import 'chats.dart';
+import 'medien.dart';
 
 /// Schnelle Reaktionen (wie die PWA).
 const schnellReaktionen = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
@@ -27,6 +29,7 @@ class _GespraechsAnsichtState extends State<GespraechsAnsicht> {
   final _fokus = FocusNode();
   Antwort? _antwort;
   var _laedtAeltere = false;
+  var _ziehen = false;
 
   MessengerDienst get d => widget.dienst;
 
@@ -43,6 +46,14 @@ class _GespraechsAnsichtState extends State<GespraechsAnsicht> {
     _text.dispose();
     _fokus.dispose();
     super.dispose();
+  }
+
+  Future<void> _anhang() async {
+    final a = _antwort;
+    if (await anhangSenden(context, d, widget.convId, text: _text.text, antwort: a) && mounted) {
+      _text.clear();
+      setState(() => _antwort = null);
+    }
   }
 
   Future<void> _senden() async {
@@ -180,7 +191,13 @@ class _GespraechsAnsichtState extends State<GespraechsAnsicht> {
           final liste = d.nachrichten(g.id);
           final breit = Fensterklasse.von(context).istBreit;
           final schreiben = g.kannSchreiben(istAdmin: d.istAdmin);
-          return Column(children: [
+          return DropTarget(
+            enable: schreiben && (!g.istDm || d.dmMoeglich),
+            onDragEntered: (_) => setState(() => _ziehen = true),
+            onDragExited: (_) => setState(() => _ziehen = false),
+            onDragDone: (e) => _abgelegt(e),
+            child: Stack(children: [
+              Column(children: [
             _Kopf(dienst: d, gespraech: g, mitTitel: breit),
             const Divider(height: 1),
             Expanded(
@@ -221,11 +238,37 @@ class _GespraechsAnsichtState extends State<GespraechsAnsicht> {
                 antwortName: _antwort == null ? null : (_antwort!.senderId == d.eigeneId ? 'Du' : d.name(_antwort!.senderId)),
                 antwortWeg: () => setState(() => _antwort = null),
                 senden: _senden,
+                anhang: _anhang,
                 entwarnen: g.istNotfallKanal ? _entwarnen : null,
               ),
-          ]);
+              ]),
+              if (_ziehen)
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: Container(
+                      color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.12),
+                      alignment: Alignment.center,
+                      child: const Text('Hier ablegen zum Senden', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+                    ),
+                  ),
+                ),
+            ]),
+          );
         },
       );
+
+  Future<void> _abgelegt(DropDoneDetails e) async {
+    setState(() => _ziehen = false);
+    for (final f in e.files.take(5)) {
+      final daten = DateiDaten(name: f.name, bytes: await f.readAsBytes(), typ: f.mimeType);
+      if (!mounted) return;
+      final a = _antwort;
+      if (await dateiSenden(context, d, widget.convId, daten, text: _text.text, antwort: a) && mounted) {
+        _text.clear();
+        setState(() => _antwort = null);
+      }
+    }
+  }
 }
 
 class _Kopf extends StatelessWidget {
@@ -374,7 +417,7 @@ class NachrichtenBlase extends StatelessWidget {
     final vorder = notfall ? const Color(0xFF7F1D1D) : (mein ? f.onPrimaryContainer : f.onSurface);
     final text = n.geloescht
         ? '🚫 Nachricht gelöscht'
-        : (n.text ?? (n.chiffrat != null ? '🔒 Verschlüsselt – kommt mit der nächsten Version' : n.vorschau));
+        : (dienst.unlesbar(n) ? '🔒 nicht für dieses Gerät entschlüsselbar' : (n.text ?? (n.medien != null ? '' : n.vorschau)));
     final ich = dienst.eigeneId;
     return Align(
       alignment: mein ? Alignment.centerRight : Alignment.centerLeft,
@@ -408,7 +451,9 @@ class NachrichtenBlase extends StatelessWidget {
                         Text(n.antwort!.vorschau, maxLines: 2, overflow: TextOverflow.ellipsis, style: t.bodySmall),
                       ]),
                     ),
-                  Text(text,
+                  if (n.medien != null && !n.geloescht) MedienAnzeige(dienst: dienst, medien: n.medien!, farbe: vorder),
+                  if (text.isNotEmpty)
+                    Text(text,
                       style: t.bodyMedium?.copyWith(
                         color: vorder,
                         fontStyle: n.geloescht ? FontStyle.italic : null,
@@ -481,6 +526,7 @@ class _Eingabe extends StatelessWidget {
     required this.antwortName,
     required this.antwortWeg,
     required this.senden,
+    required this.anhang,
     required this.entwarnen,
   });
   final TextEditingController text;
@@ -489,6 +535,7 @@ class _Eingabe extends StatelessWidget {
   final String? antwortName;
   final VoidCallback antwortWeg;
   final VoidCallback senden;
+  final VoidCallback anhang;
   final VoidCallback? entwarnen;
 
   @override
@@ -521,6 +568,7 @@ class _Eingabe extends StatelessWidget {
           Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
             if (entwarnen != null)
               IconButton(tooltip: 'Entwarnung senden', onPressed: entwarnen, icon: const Icon(Icons.verified_outlined, color: Colors.green)),
+            IconButton(tooltip: 'Bild oder Datei', onPressed: anhang, icon: const Icon(Icons.attach_file)),
             Expanded(
               child: Focus(
                 // Desktop: Enter sendet, Umschalt+Enter macht eine neue Zeile

@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart' show FrameCallback;
+import 'package:rosenweg_basis/rosenweg_basis.dart' show zeigeMeldung;
 
 import '../messenger/dienst.dart';
+import '../messenger/e2e/dm.dart';
 import 'einstellungen.dart';
 
 /// Zeigt Notfall (rot, nicht wegklickbar, bis „Verstanden“) und Ankuendigung
@@ -17,18 +20,30 @@ class MeldungsWache extends StatefulWidget {
 }
 
 class _MeldungsWacheState extends State<MeldungsWache> {
-  Meldung? _gezeigt;
+  Object? _gezeigt;
+
+  /// Nach dem naechsten Bild – und dafuer sorgen, dass eins kommt (sonst
+  /// wartet das Fenster, bis zufaellig etwas neu gezeichnet wird).
+  void _nachFrame(FrameCallback f) {
+    WidgetsBinding.instance
+      ..addPostFrameCallback(f)
+      ..scheduleFrame();
+  }
+
+  E2eDm? get _e2e => widget.dienst.dm is E2eDm ? widget.dienst.dm as E2eDm : null;
 
   @override
   void initState() {
     super.initState();
     widget.dienst.addListener(_pruefen);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _pruefen());
+    _e2e?.addListener(_pruefen);
+    _nachFrame((_) => _pruefen());
   }
 
   @override
   void dispose() {
     widget.dienst.removeListener(_pruefen);
+    _e2e?.removeListener(_pruefen);
     super.dispose();
   }
 
@@ -38,7 +53,7 @@ class _MeldungsWacheState extends State<MeldungsWache> {
     final n = d.notfall;
     if (n != null) {
       _gezeigt = n;
-      WidgetsBinding.instance.addPostFrameCallback((_) => _notfall(n));
+      _nachFrame((_) => _notfall(n));
       return;
     }
     final a = d.ankuendigung;
@@ -48,8 +63,57 @@ class _MeldungsWacheState extends State<MeldungsWache> {
         return;
       }
       _gezeigt = a;
-      WidgetsBinding.instance.addPostFrameCallback((_) => _ankuendigung(a));
+      _nachFrame((_) => _ankuendigung(a));
+      return;
     }
+    final e = _e2e;
+    if (e == null) return;
+    final h = e.hinweis;
+    if (h != null) {
+      e.hinweisWeg();
+      _nachFrame((_) {
+        if (mounted) zeigeMeldung(context, h);
+      });
+    }
+    if (e.anfragen.isNotEmpty) {
+      final q = e.anfragen.first;
+      _gezeigt = q;
+      _nachFrame((_) => _verlaufsanfrage(e, q));
+    }
+  }
+
+  /// Neues eigenes Geraet will den Verlauf (wie `pruefeVerlaufsanfragen`).
+  Future<void> _verlaufsanfrage(E2eDm e, Verlaufsanfrage q) async {
+    if (!mounted) return;
+    final z = q.zeit;
+    final ok = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      useRootNavigator: true,
+      builder: (c) => AlertDialog(
+        icon: const Icon(Icons.devices_other_outlined),
+        title: const Text('Neues Gerät will deinen Verlauf'),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('Nur bestätigen, wenn du dich gerade selbst auf einem neuen Gerät angemeldet hast.'),
+          const SizedBox(height: 12),
+          Text('Gerät: ${q.name}'),
+          if (z != null) Text('Zeit: ${z.hour.toString().padLeft(2, '0')}:${z.minute.toString().padLeft(2, '0')}'),
+          SelectableText('Schlüssel: ${q.fingerabdruck}', style: const TextStyle(fontFamily: 'monospace')),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Ablehnen')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Bestätigen')),
+        ],
+      ),
+    );
+    try {
+      await e.entscheiden(q, ok ?? false);
+      if (mounted) zeigeMeldung(context, ok == true ? 'Bestätigt: der Verlauf wird übertragen.' : 'Abgelehnt.');
+    } catch (x) {
+      if (mounted) zeigeMeldung(context, 'Entscheid ging nicht: $x', fehler: true);
+    }
+    _gezeigt = null;
+    _pruefen();
   }
 
   Future<void> _notfall(Meldung m) async {

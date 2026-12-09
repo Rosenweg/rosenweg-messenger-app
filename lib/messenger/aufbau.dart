@@ -10,6 +10,7 @@ import 'package:rosenweg_basis/rosenweg_basis.dart';
 import 'ablage/ablage.dart';
 import 'attrappe.dart';
 import 'dienst.dart';
+import 'e2e/dm.dart';
 import 'erweiterungen.dart';
 import 'mqtt/transport.dart';
 import 'speicher.dart';
@@ -47,22 +48,25 @@ Future<String> geraeteId(GeheimAblage a) async {
 MessengerDienst messengerFuer(RosenwegSitzung sitzung, {Hinweise hinweise = const StilleHinweise()}) {
   final app = sitzung.app;
   final geheim = GeheimAblage.schluesselbund(Schluesselbund('${app.ordner}-messenger'));
+  final geraetName = 'Rosenweg Messenger (${kIsWeb ? 'Browser' : _plattform()})';
+  final ablage = _SpaeteAblage(standardAblage());
   final MessengerZugang zugang = sitzung.geteiltesTelefon
       ? GeraetZugang(paket: app.kennung)
       : PrivatZugang(
           website: app.konfig.api,
           kontoToken: sitzung.zugang.zugangsToken,
           ablage: geheim,
-          geraetName: 'Rosenweg Messenger (${kIsWeb ? 'Browser' : defaultTargetPlatform.name})',
+          geraetName: geraetName,
         );
   late final MessengerDienst d;
   d = MessengerDienst(
     zugang: zugang,
     api: HttpStoreApi(zugang),
     transport: MqttClientTransport(),
-    speicher: NachrichtenSpeicher(_SpaeteAblage(standardAblage())),
+    speicher: NachrichtenSpeicher(ablage),
     geraetId: () => geraeteId(geheim),
     hinweise: hinweise,
+    dm: E2eDm(geheim: geheim, ablage: ablage, geraetName: geraetName),
     kennungVorsilbe: 'app',
     onWiderrufen: () async {
       if (!sitzung.geteiltesTelefon) await sitzung.abmelden();
@@ -74,12 +78,23 @@ MessengerDienst messengerFuer(RosenwegSitzung sitzung, {Hinweise hinweise = cons
 /// Dienst mit Vorfuehrdaten (RW_ATTRAPPE, Tests, Bildschirmfotos).
 MessengerDienst messengerAttrappe({Hinweise hinweise = const StilleHinweise(), AttrappeServer? server}) {
   final s = server ?? AttrappeServer();
+  final ablage = SpeicherAblage();
   return MessengerDienst(
     zugang: AttrappeZugang(ich: s.ich),
     api: AttrappeStore(s),
     transport: AttrappeBroker(s),
-    speicher: NachrichtenSpeicher(SpeicherAblage()),
+    speicher: NachrichtenSpeicher(ablage),
     geraetId: () async => 'dev_attrappe',
     hinweise: hinweise,
+    dm: E2eDm(geheim: GeheimAblage.imSpeicher(), ablage: ablage, geraetName: 'Attrappe'),
   );
 }
+
+String _plattform() => switch (defaultTargetPlatform) {
+      TargetPlatform.android => 'Android',
+      TargetPlatform.iOS => 'iPhone/iPad',
+      TargetPlatform.macOS => 'Mac',
+      TargetPlatform.windows => 'Windows-PC',
+      TargetPlatform.linux => 'Linux-PC',
+      _ => 'App',
+    };

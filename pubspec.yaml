@@ -30,6 +30,11 @@ dependencies:
   http: ^1.6.0
   crypto: ^3.0.8
   path_provider: ^2.1.5
+  # Stufe 1b: Ende-zu-Ende wie pwa/crypto.js (ECDH P-256, AES-GCM, ECDSA), rein
+  # in Dart, laeuft auch im Web. Schon ueber rosenweg_basis im Lock.
+  pointycastle: ^4.0.0
+  # Dateien in den Chat ziehen (Desktop/Web), wie die PWA; schon ueber die Basis im Lock.
+  desktop_drop: ^0.8.4
 
 dev_dependencies:
   flutter_test:

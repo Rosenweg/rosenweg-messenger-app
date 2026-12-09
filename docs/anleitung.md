@@ -29,7 +29,13 @@ Telefon an – in der App gibt es dann kein „Abmelden“.
 - **Krise**: ein rotes Band oben zeigt den Krisenmodus der Siedlung.
 - **Einstellungen** (Konto-Menü): Töne, Vibration, Ankündigungen als Fenster,
   Stand der Verbindung.
-- Verschlüsselte Direktnachrichten, Bilder und Dateien folgen in der nächsten Fassung.
+- **Direktnachrichten** (🔒) sind Ende-zu-Ende verschlüsselt: nur die Geräte von
+  dir und dem Gegenüber können sie lesen. Neuer Chat: Symbol neben der Suche.
+- **Bilder und Dateien** bis 25 MB mit der Büroklammer (am Computer auch
+  hineinziehen). Bild antippen = gross, mit Speichern und Teilen.
+- **Neues Gerät**: Ein anderes eigenes Gerät fragt „Neues Gerät will deinen
+  Verlauf“. Nur bestätigen, wenn du dich gerade selbst angemeldet hast – dann
+  kommen die alten Direktnachrichten auf das neue Gerät.
 
 ## Aktualisieren
 

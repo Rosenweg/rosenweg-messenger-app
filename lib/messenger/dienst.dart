@@ -18,6 +18,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:rosenweg_basis/rosenweg_basis.dart' show Protokoll, NichtAngemeldet;
 
+import 'e2e/krypto.dart' show bytesEntschluesseln, bytesVerschluesseln, medienAusKlartext, medienKlartext;
 import 'erweiterungen.dart';
 import 'mqtt/transport.dart';
 import 'protokoll.dart';
@@ -261,7 +262,13 @@ class MessengerDienst extends ChangeNotifier {
 
   Future<void> _nachVerbindung(MessengerKonto k, String id) async {
     try {
-      await dm.bereit(api, k, id);
+      await dm.bereit(DmUmfeld(
+        api: api,
+        geraetId: id,
+        eigeneIdLesen: () => eigeneId,
+        gespraeche: () => speicher.gespraeche,
+        neuLesbar: () => unawaited(_neuEntschluesseln()),
+      ));
     } catch (e) {
       Protokoll.schreiben('Messenger: Geräteschlüssel', e);
     }
@@ -308,7 +315,7 @@ class MessengerDienst extends ChangeNotifier {
   Future<void> _aufnehmenVerlauf(Gespraech g, List<Nachricht> liste) async {
     final ich = eigeneId;
     for (final n in liste) {
-      if (n.chiffrat != null && n.text == null && !n.geloescht) n.text = await _entschluesseln(g, n);
+      if (n.chiffrat != null && n.text == null && !n.geloescht) await _entschluesseln(g, n);
       final r = await speicher.aufnehmen(n, ausVerlauf: true);
       final x = r.nachricht;
       if (x.senderId == ich || x.geloescht) continue;
@@ -321,13 +328,44 @@ class MessengerDienst extends ChangeNotifier {
     }
   }
 
-  Future<String?> _entschluesseln(Gespraech g, Nachricht n) async {
+  /// DM-Klartext setzen; Medien stecken im Klartext (`RWMEDIA1|…`).
+  Future<bool> _entschluesseln(Gespraech g, Nachricht n) async {
+    String? t;
     try {
-      return await dm.entschluesseln(g, n);
+      t = await dm.entschluesseln(g, n);
     } catch (e) {
-      return null;
+      t = null;
+    }
+    if (t == null) return false;
+    final m = medienAusKlartext(t);
+    if (m != null) {
+      n.text = m.text;
+      n.medien = m.medien;
+    } else {
+      n.text = t;
+    }
+    return true;
+  }
+
+  /// Verlauf von einem anderen Geraet ist da: Unlesbares nochmals versuchen.
+  Future<void> _neuEntschluesseln() async {
+    var etwas = false;
+    for (final g in speicher.gespraeche.where((g) => g.istDm).toList()) {
+      for (final n in await speicher.nachrichten(g.id)) {
+        if (n.chiffrat != null && n.text == null && !n.geloescht && await _entschluesseln(g, n)) {
+          etwas = true;
+          await speicher.aendern(g.id, n.clientMsgId, (_) {});
+        }
+      }
+    }
+    if (etwas) {
+      speicher.gespraechGeaendert();
+      notifyListeners();
     }
   }
+
+  /// Ist die DM fuer dieses Geraet nicht lesbar?
+  bool unlesbar(Nachricht n) => n.chiffrat != null && n.text == null && n.medien == null && !n.geloescht;
 
   Future<void> _ausgangSenden() async {
     for (final n in await speicher.ausstehende()) {
@@ -493,8 +531,10 @@ class MessengerDienst extends ChangeNotifier {
     if (eigen) {
       // Eigenes Echo = beim Server angekommen (✓); auch von einem anderen Geraet
       n.quittung = Quittung(von: g.andere, gespeichert: true);
-    } else if (n.chiffrat != null) {
-      n.text = await _entschluesseln(g, n);
+    }
+    // DM: auch das Echo eines anderen eigenen Geraets hat nur Chiffrat
+    if (n.chiffrat != null && n.text == null && (await speicher.finden(n.convId, n.clientMsgId))?.text == null) {
+      await _entschluesseln(g, n);
     }
     final r = await speicher.aufnehmen(n);
     if (n.zeit.isAfter(g.aktualisiert)) g.aktualisiert = n.zeit;
@@ -729,6 +769,103 @@ class MessengerDienst extends ChangeNotifier {
     return n;
   }
 
+  /// Hoechstens 25 MB je Datei (wie die PWA).
+  static const medienHoechstens = 25 * 1024 * 1024;
+
+  final _medienCache = <String, Uint8List>{};
+  var _medienCacheBytes = 0;
+
+  /// Bild oder Datei senden. Gruppen: Klartext hochladen, Beschreibung lesbar
+  /// in `media`. DMs: Bytes verschluesselt hochladen, Beschreibung samt
+  /// Schluessel nur im Ende-zu-Ende-Text (`RWMEDIA1|…`). Braucht Verbindung.
+  Future<Nachricht> medienSenden(String convId, {required String name, required Uint8List bytes, required String typ, String text = '', Antwort? antwort}) async {
+    final g = speicher.gespraech(convId);
+    final ich = eigeneId;
+    if (g == null || ich == null) throw StateError('Senden nicht möglich');
+    if (!g.kannSchreiben(istAdmin: istAdmin)) throw StateError('Hier dürfen nur bestimmte Personen schreiben.');
+    if (bytes.length > medienHoechstens) throw StateError('Datei zu gross (höchstens 25 MB).');
+    final art = typ.startsWith('image/') ? 'image' : 'file';
+    final cap = text.trim();
+    Map<String, dynamic> beschreibung;
+    Map<String, dynamic>? chiffrat;
+    if (g.istDm) {
+      final v = await compute(bytesVerschluesseln, bytes);
+      final id = await api.hochladen(convId, v.chiffrat, name: name, typ: typ, verschluesselt: true);
+      beschreibung = {'mediaId': id, 'key': v.key, 'iv': v.iv, 'mime': typ, 'filename': name, 'size': bytes.length, 'mtype': art};
+      chiffrat = await dm.verschluesseln(g, medienKlartext(cap, beschreibung));
+    } else {
+      final id = await api.hochladen(convId, bytes, name: name, typ: typ, verschluesselt: false);
+      beschreibung = {'mediaId': id, 'mime': typ, 'filename': name, 'size': bytes.length, 'mtype': art};
+    }
+    _merken('${beschreibung['mediaId']}', bytes);
+    final n = Nachricht(
+      convId: convId,
+      art: g.art,
+      senderId: ich,
+      clientMsgId: neueClientMsgId(),
+      zeit: DateTime.now(),
+      text: cap,
+      chiffrat: chiffrat,
+      medien: beschreibung,
+      antwort: antwort == null ? null : Antwort(clientMsgId: antwort.clientMsgId, senderId: antwort.senderId, vorschau: _kurz(antwort.vorschau, 120)),
+      quittung: Quittung(von: g.andere),
+      ausstehend: true,
+    );
+    await speicher.aufnehmen(n);
+    g.aktualisiert = n.zeit;
+    if (_veroeffentlichen(g, n)) n.ausstehend = false;
+    await speicher.aendern(convId, n.clientMsgId, (_) {});
+    notifyListeners();
+    return n;
+  }
+
+  void _merken(String id, Uint8List b) {
+    if (b.length > 8 * 1024 * 1024) return;
+    _medienCache[id] = b;
+    _medienCacheBytes += b.length;
+    while (_medienCacheBytes > 64 * 1024 * 1024 && _medienCache.isNotEmpty) {
+      final k = _medienCache.keys.first;
+      _medienCacheBytes -= _medienCache.remove(k)!.length;
+    }
+  }
+
+  /// Bytes eines Anhangs (in DMs entschluesselt), im Speicher zwischengelagert.
+  Future<Uint8List> medienLaden(Map<String, dynamic> m) async {
+    final id = '${m['mediaId']}';
+    final c = _medienCache[id];
+    if (c != null) return c;
+    var b = await api.herunterladen(id);
+    final key = m['key'];
+    final iv = m['iv'];
+    if (key is String && iv is String) b = await compute(_medienAuf, (b, key, iv));
+    _merken(id, b);
+    return b;
+  }
+
+  static Uint8List _medienAuf((Uint8List, String, String) a) => bytesEntschluesseln(a.$1, a.$2, a.$3);
+
+  /// Neuer Chat: DM mit einer Person oder Gruppe. Danach neues Token und neu
+  /// verbinden (die Abos/ACL decken das neue Topic erst dann ab).
+  Future<String?> neuerChat({required List<String> personen, String? titel}) async {
+    final dmArt = titel == null;
+    final g = await api.anlegen(art: dmArt ? 'dm' : 'group', mitglieder: personen, titel: titel);
+    if (g == null) return null;
+    final liste = [...speicher.gespraeche.where((x) => x.id != g.id), g];
+    speicher.gespraecheSetzen(liste);
+    notifyListeners();
+    unawaited(_gespraecheNeu());
+    return g.id;
+  }
+
+  Future<void> _gespraecheNeu() async {
+    try {
+      // holt Token (traegt das neue Topic) und Liste neu
+      await neuVerbinden(erzwingen: true);
+    } catch (e) {
+      Protokoll.schreiben('Messenger: neuer Chat', e);
+    }
+  }
+
   DateTime? _tippZuletzt;
 
   /// Tippen melden (gedrosselt auf 3 s; nicht in Kanaelen ohne Schreibrecht).
@@ -792,6 +929,7 @@ class MessengerDienst extends ChangeNotifier {
     Protokoll.schreiben('Messenger: Zugang widerrufen – Daten werden gelöscht');
     await _anhalten();
     await speicher.allesLoeschen();
+    await dm.vergessen();
     konto = null;
     _setzen(DienstStand.widerrufen, 'Der Messenger-Zugang dieses Geräts wurde abgemeldet.');
     await onWiderrufen?.call();
@@ -818,6 +956,7 @@ class MessengerDienst extends ChangeNotifier {
     await _anhalten();
     await zugang.abmelden();
     await speicher.allesLoeschen();
+    await dm.vergessen();
     konto = null;
   }
 
@@ -837,6 +976,8 @@ class MessengerDienst extends ChangeNotifier {
     unawaited(speicher.sichern());
     _eingangAbo?.cancel();
     _verlorenAbo?.cancel();
+    final d = dm;
+    if (d is ChangeNotifier) (d as ChangeNotifier).dispose();
     super.dispose();
   }
 }
