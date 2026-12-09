@@ -65,7 +65,7 @@ jobs:
     uses: Rosenweg/rosenweg-basis/.github/workflows/app.yml@main
     with:
       app: rosenweg-messenger-app
-      paket: ch.rosenweg4303.messenger
+      paket: ch.rosenweg4303.messages
       titel: Rosenweg Messenger (Vorschau)
       # Zusaetzlich als Web-Version unter rosenweg4303.ch/app/<Kurzname>/ (web/,
       # Anmeldung der Website; rosenweg-basis docs/web.md). Kurzname = app ohne

@@ -21,4 +21,4 @@ jobs:
       id-token: write   # OIDC-Token fuer /apps (kein Geheimnis)
     uses: Rosenweg/rosenweg-basis/.github/workflows/app-apps.yml@main
     with:
-      paket: ch.rosenweg4303.messenger
+      paket: ch.rosenweg4303.messages
