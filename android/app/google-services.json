@@ -1,0 +1,48 @@
+{
+  "project_info": {
+    "project_number": "67481559374",
+    "project_id": "rosenweg-messenger",
+    "storage_bucket": "rosenweg-messenger.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:67481559374:android:03b03ab66866d3116efe1f",
+        "android_client_info": {
+          "package_name": "ch.rosenweg4303.messages"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCIV0PwX4LQn_M-PNihiRWQYcxj6PQsfAQ"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:67481559374:android:2c06c7a048e786a86efe1f",
+        "android_client_info": {
+          "package_name": "ch.rosenweg4303.messenger"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCIV0PwX4LQn_M-PNihiRWQYcxj6PQsfAQ"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

@@ -7,10 +7,10 @@ import 'package:rosenweg_basis/rosenweg_basis.dart' show Protokoll;
 import 'ablage_basis.dart';
 
 /// Ordner `messenger/` im App-Datenordner; geht er nicht, im Speicher.
-Future<Ablage> standardAblage() async {
+Future<Ablage> standardAblage({String unterordner = 'messenger'}) async {
   try {
     final d = await getApplicationSupportDirectory();
-    return OrdnerAblage(Directory('${d.path}${Platform.pathSeparator}messenger'));
+    return OrdnerAblage(Directory('${d.path}${Platform.pathSeparator}$unterordner'));
   } catch (e) {
     Protokoll.schreiben('Messenger: kein App-Ordner, Verlauf nur im Speicher', e);
     return SpeicherAblage();

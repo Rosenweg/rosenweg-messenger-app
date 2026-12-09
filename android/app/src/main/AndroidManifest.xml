@@ -4,6 +4,15 @@
     <!-- Scannen und Foto (rosenweg_basis); NFC fuer die Rosenweg-Karte bringt die Basis mit -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <!-- Meldungen (Android 13+), Notfall auf dem ganzen Bildschirm -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <!-- "Auch ohne Internet erreichbar": Vordergrund-Dienst mit MQTT im WLAN -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <application
         android:label="Rosenweg Messenger (Vorschau)"
         android:name="${applicationName}"
@@ -30,6 +39,22 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <service
+            android:name=".MessengerDienst"
+            android:exported="false"
+            android:foregroundServiceType="remoteMessaging" />
+        <receiver
+            android:name=".DienstStart"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+        <!-- FCM: Kanal fuer Meldungen, die Google selbst zeigt (die App schickt nur Daten) -->
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="ch.rosenweg4303.messenger.nachrichten" />
         <!-- Ruecksprung der Anmeldung (ch.rosenweg4303.messenger:/anmeldung) bringt
              rosenweg_basis mit (RuecksprungActivity, Schema = applicationId). -->
         <!-- Don't delete the meta-data below.

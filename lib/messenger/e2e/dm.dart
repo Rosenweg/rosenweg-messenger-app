@@ -109,6 +109,24 @@ class E2eDm extends ChangeNotifier implements DmVerschluesselung {
     _geraet = geraetId;
   }
 
+  /// Nur vorhandene Schluessel laden (Meldung im Hintergrund: kein neues
+  /// Paar, kein Anmelden, kein Abgleich). false = noch keine Schluessel.
+  Future<bool> vorbereiten(String geraetId) async {
+    if (_ecdh != null && _geraet == geraetId) return true;
+    final roh = await geheim.lesen(_schluesselName);
+    try {
+      final j = roh == null ? null : jsonDecode(roh) as Map?;
+      if (j == null || j['deviceId'] != geraetId || j['ecdh'] is! String || j['sig'] is! String) return false;
+      _ecdh = P256Paar.aus(j['ecdh'] as String);
+      _sig = P256Paar.aus(j['sig'] as String);
+      _geraet = geraetId;
+      await _backfillLaden();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static (String, String) _neuePaare(void _) => (P256Paar.neu().privatB64, P256Paar.neu().privatB64);
 
   // ── DmVerschluesselung ──

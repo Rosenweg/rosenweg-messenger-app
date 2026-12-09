@@ -33,6 +33,16 @@ Telefon an – in der App gibt es dann kein „Abmelden“.
   dir und dem Gegenüber können sie lesen. Neuer Chat: Symbol neben der Suche.
 - **Bilder und Dateien** bis 25 MB mit der Büroklammer (am Computer auch
   hineinziehen). Bild antippen = gross, mit Speichern und Teilen.
+- **Meldungen**: Ist die App zu, meldet das System neue Nachrichten (Tipp öffnet
+  den Chat). Ein Notfall klingelt als Alarm und wiederholt sich alle 2 Minuten,
+  bis du „Verstanden“ drückst.
+- **Auch ohne Internet erreichbar** (Android, Einstellungen): hält im WLAN
+  Rosenweg eine eigene Verbindung offen, damit Meldungen auch ohne Internet
+  kommen (dauerhafte Meldung oben, etwas mehr Akku). Im Notfall-/Offline-Modus
+  schaltet sich das von selbst ein.
+- **Computer**: Schliesst du das Fenster, läuft der Messenger im Infobereich
+  weiter und startet beim Anmelden mit (Einstellungen: „Meldungen auch bei
+  geschlossener App“). Ganz beenden: Symbol im Infobereich, „Beenden“.
 - **Neues Gerät**: Ein anderes eigenes Gerät fragt „Neues Gerät will deinen
   Verlauf“. Nur bestätigen, wenn du dich gerade selbst angemeldet hast – dann
   kommen die alten Direktnachrichten auf das neue Gerät.

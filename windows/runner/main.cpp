@@ -7,6 +7,19 @@
 
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
+  // Nur eine Instanz je Anmeldung: ein zweiter Start holt das vorhandene
+  // (evtl. im Infobereich versteckte) Fenster nach vorn und endet.
+  HANDLE einzig = ::CreateMutexW(nullptr, TRUE, L"Local\\ch.rosenweg4303.messenger");
+  if (einzig != nullptr && ::GetLastError() == ERROR_ALREADY_EXISTS) {
+    HWND vorhanden = ::FindWindowW(L"FLUTTER_RUNNER_WIN32_WINDOW", L"Rosenweg Messenger (Vorschau)");
+    if (vorhanden != nullptr) {
+      ::ShowWindow(vorhanden, ::IsIconic(vorhanden) ? SW_RESTORE : SW_SHOW);
+      ::SetForegroundWindow(vorhanden);
+    }
+    ::CloseHandle(einzig);
+    return EXIT_SUCCESS;
+  }
+
   // Attach to console when present (e.g., 'flutter run') or create a
   // new console when running with a debugger.
   if (!::AttachConsole(ATTACH_PARENT_PROCESS) && ::IsDebuggerPresent()) {
