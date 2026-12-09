@@ -1,191 +1,129 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:rosenweg_basis/rosenweg_basis.dart';
 
-import 'eintraege.dart';
+import '../app.dart';
+import '../messenger/aufbau.dart';
+import '../messenger/dienst.dart';
+import 'chats.dart';
+import 'einstellungen.dart';
+import 'meldungen.dart';
 
-/// Die App nach der Anmeldung. Das Geruest aus rosenweg_basis legt die
-/// Bereiche ([GeruestZiel]) auf dem Handy unten und am Desktop (ab 840 px,
-/// Stationen, Laptops) links als Leiste ab; der Inhalt bleibt am Desktop
-/// mittig begrenzt.
-///
-/// Hier die eigenen Bereiche eintragen. Die Vorlage zeigt drei: eine
-/// Uebersicht, "Einträge" (Bausteine Liste, Formular, Rechte – siehe
-/// eintraege.dart) und "Mein Konto" (GET /api/auth/me, als Beispiel fuer
-/// einen API-Aufruf mit Laden, Fehler und Nochmals).
-class Haupt extends StatelessWidget {
-  const Haupt({super.key, required this.sitzung});
+/// Die App nach der Anmeldung: Gerüst der Basis (Konto-Menü mit
+/// Einstellungen, Über, Abmelden), darunter die Chats. Handy: Liste, ein Tipp
+/// öffnet den Chat als eigene Seite. Desktop (ab 840 px): Liste links, Chat
+/// rechts – wie der Web-Messenger.
+class Haupt extends StatefulWidget {
+  const Haupt({super.key, required this.sitzung, this.dienst, this.einstellungen});
   final RosenwegSitzung sitzung;
+
+  /// Fuer Tests; sonst baut die Seite den Dienst selbst.
+  final MessengerDienst? dienst;
+  final MessengerEinstellungen? einstellungen;
+
+  @override
+  State<Haupt> createState() => _HauptState();
+}
+
+class _HauptState extends State<Haupt> with WidgetsBindingObserver {
+  late final MessengerEinstellungen _e = widget.einstellungen ?? MessengerEinstellungen();
+  late final MessengerDienst _d = widget.dienst ??
+      (attrappe ? messengerAttrappe(hinweise: AppHinweise(_e)) : messengerFuer(widget.sitzung, hinweise: AppHinweise(_e)));
+  void Function()? _austragen;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    if (widget.einstellungen == null) unawaited(_e.laden());
+    // Abmelden in der Basis: vorher offline melden, Zugang loeschen, Daten weg
+    _austragen = widget.sitzung.vorAbmelden(_d.abmelden);
+    unawaited(_d.starten());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState s) => _d.sichtbar(s == AppLifecycleState.resumed);
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _austragen?.call();
+    if (widget.dienst == null) _d.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    final app = sitzung.app;
-    return RosenwegGeruest(
-      titel: Text(app.name),
-      logo: Padding(
-        padding: const EdgeInsets.all(10),
-        // Logo in der Gruppenfarbe der Person, wechselt live (docs/gruppenfarbe.md)
-        child: FarbLogo(sitzung: sitzung, klein: true),
+    final app = widget.sitzung.app;
+    return ListenableBuilder(
+      listenable: _d,
+      builder: (context, _) => RosenwegGeruest(
+        titel: Text(app.name),
+        logo: Padding(padding: const EdgeInsets.all(10), child: FarbLogo(sitzung: widget.sitzung, klein: true)),
+        sitzung: widget.sitzung,
+        einstellungen: (_) => messengerEinstellungen(_e, _d),
+        maxBreite: null,
+        band: _baender(),
+        inhalt: MeldungsWache(dienst: _d, einstellungen: _e, child: ChatsSeite(dienst: _d)),
       ),
-      // Konto-Menue der Basis: Einstellungen, Über, Abmelden (Handy: AppBar,
-      // Desktop: Kopf). Eigene Einstellungen der App kommen unter den
-      // Rosenweg-Teil (docs/ueber-und-einstellungen.md der Basis).
-      sitzung: sitzung,
-      einstellungen: (_) => [EinstellungenVorlage(sitzung: sitzung)],
-      ziele: [
-        GeruestZiel(
-          titel: 'Übersicht',
-          symbol: Icons.home_outlined,
-          gewaehltSymbol: Icons.home,
-          seite: (_) => UebersichtSeite(sitzung: sitzung),
-        ),
-        GeruestZiel(
-          titel: 'Einträge',
-          symbol: Icons.list_alt_outlined,
-          gewaehltSymbol: Icons.list_alt,
-          seite: (_) => EintraegeSeite(sitzung: sitzung),
-        ),
-        GeruestZiel(
-          titel: 'Mein Konto',
-          symbol: Icons.person_outline,
-          gewaehltSymbol: Icons.person,
-          seite: (_) => KontoSeite(api: sitzung.api),
-        ),
-      ],
     );
   }
+
+  Widget? _baender() {
+    final l = [
+      if (_d.krise) const KrisenBand(),
+      if (_d.stand != DienstStand.live && _d.stand != DienstStand.start) VerbindungsBand(dienst: _d),
+    ];
+    if (l.isEmpty) return null;
+    return Column(mainAxisSize: MainAxisSize.min, children: l);
+  }
 }
 
-/// Beispiel fuer eigene Einstellungen der App: ein Abschnitt mit Schalter
-/// und Auswahl, gemerkt im [AppSpeicher]. Gibt es keine, `einstellungen`
-/// im Geruest einfach weglassen – die Seite hat dann nur den Rosenweg-Teil.
-class EinstellungenVorlage extends StatefulWidget {
-  const EinstellungenVorlage({super.key, required this.sitzung});
-  final RosenwegSitzung sitzung;
+/// Krisenmodus (`sys/crisis`): fest sichtbar, Text wie die PWA.
+class KrisenBand extends StatelessWidget {
+  const KrisenBand({super.key});
 
   @override
-  State<EinstellungenVorlage> createState() => _EinstellungenVorlageState();
-}
-
-class _EinstellungenVorlageState extends State<EinstellungenVorlage> {
-  AppSpeicher? _speicher;
-  bool _kurz = false;
-  String _sortierung = 'neu';
-
-  @override
-  void initState() {
-    super.initState();
-    _laden();
-  }
-
-  Future<void> _laden() async {
-    final s = await AppSpeicher.app('einstellungen');
-    final kurz = await s.lesen('kurz');
-    final sortierung = await s.lesen('sortierung');
-    if (!mounted) return;
-    setState(() {
-      _speicher = s;
-      _kurz = kurz == true;
-      if (sortierung is String) _sortierung = sortierung;
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) => EinstellungsAbschnitt(
-        titel: 'Anzeige',
-        symbol: Icons.tune,
-        zeilen: [
-          EinstellungsSchalter(
-            titel: 'Kurze Einträge',
-            untertitel: 'Nur Titel und Datum zeigen.',
-            wert: _kurz,
-            onChanged: _speicher == null ? null : (v) => _speicher!.schreiben('kurz', v),
+  Widget build(BuildContext context) => Semantics(
+        liveRegion: true,
+        child: Container(
+          width: double.infinity,
+          color: const Color(0xFFB45309),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+          child: const Text(
+            '⚠ Notfall-/Offline-Modus aktiv – Benachrichtigungen nur bei geöffneter App. Bitte App geöffnet lassen.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
           ),
-          EinstellungsAuswahl<String>(
-            titel: 'Sortierung',
-            wert: _sortierung,
-            optionen: const {'neu': 'Neueste zuerst', 'alt': 'Älteste zuerst', 'name': 'Nach Name'},
-            onChanged: _speicher == null ? null : (v) => _speicher!.schreiben('sortierung', v),
-          ),
-        ],
+        ),
       );
 }
 
-class UebersichtSeite extends StatelessWidget {
-  const UebersichtSeite({super.key, required this.sitzung});
-  final RosenwegSitzung sitzung;
-
-  @override
-  Widget build(BuildContext context) => ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          Text('Willkommen${sitzung.name != null ? ', ${sitzung.name}' : ''}',
-              style: Theme.of(context).textTheme.headlineSmall),
-          const SizedBox(height: 8),
-          Text(sitzung.app.beschreibung),
-          const SizedBox(height: 16),
-          const Hinweis('Hier kommt der Inhalt der App hin. Seiten in lib/seiten/, '
-              'API-Aufrufe über sitzung.api, Vorführdaten in lib/attrappe.dart.'),
-        ],
-      );
-}
-
-/// Beispiel fuer einen API-Aufruf: laden, Fehler mit "Nochmals", Inhalt.
-class KontoSeite extends StatefulWidget {
-  const KontoSeite({super.key, required this.api});
-  final RosenwegApi api;
-
-  @override
-  State<KontoSeite> createState() => _KontoSeiteState();
-}
-
-class _KontoSeiteState extends State<KontoSeite> {
-  Map<String, dynamic>? _ich;
-  Object? _fehler;
-
-  @override
-  void initState() {
-    super.initState();
-    _laden();
-  }
-
-  Future<void> _laden() async {
-    setState(() {
-      _fehler = null;
-      _ich = null;
-    });
-    try {
-      final j = await widget.api.objekt('/api/auth/me');
-      final u = j['user'];
-      if (mounted) setState(() => _ich = u is Map<String, dynamic> ? u : j);
-    } catch (e) {
-      if (mounted) setState(() => _fehler = e);
-    }
-  }
+/// Verbindung fehlt oder abgelehnt: Satz und „Neu verbinden“. Lesen geht weiter.
+class VerbindungsBand extends StatelessWidget {
+  const VerbindungsBand({super.key, required this.dienst});
+  final MessengerDienst dienst;
 
   @override
   Widget build(BuildContext context) {
-    if (_fehler != null) return FehlerAnzeige(text: '$_fehler', nochmals: _laden);
-    final ich = _ich;
-    if (ich == null) return const LadeAnzeige();
-    final gruppen = (ich['groups'] as List?)?.join(', ') ?? '';
-    return RefreshIndicator(
-      onRefresh: _laden,
-      child: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          Abschnitt(
-            titel: 'Angemeldet als',
-            symbol: Icons.badge_outlined,
-            kind: Column(
-              children: [
-                ListTile(title: const Text('Name'), subtitle: Text('${ich['name'] ?? '–'}')),
-                ListTile(title: const Text('E-Mail'), subtitle: Text('${ich['email'] ?? '–'}')),
-                if (gruppen.isNotEmpty) ListTile(title: const Text('Gruppen'), subtitle: Text(gruppen)),
-              ],
-            ),
+    final f = Theme.of(context).colorScheme;
+    final verbinde = dienst.stand == DienstStand.verbinde;
+    return Material(
+      color: verbinde ? f.surfaceContainerHighest : f.errorContainer,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        child: Row(children: [
+          Icon(verbinde ? Icons.sync : Icons.wifi_off, size: 18, color: verbinde ? f.onSurfaceVariant : f.onErrorContainer),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(verbindungsText(dienst),
+                style: TextStyle(color: verbinde ? f.onSurfaceVariant : f.onErrorContainer)),
           ),
-        ],
+          if (!verbinde && dienst.stand != DienstStand.widerrufen)
+            TextButton(onPressed: () => dienst.neuVerbinden(erzwingen: true), child: const Text('Neu verbinden')),
+        ]),
       ),
     );
   }

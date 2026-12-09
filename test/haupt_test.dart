@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -6,66 +7,142 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:rosenweg_basis/rosenweg_basis.dart';
 import 'package:rosenweg_messenger_app/app.dart';
 import 'package:rosenweg_messenger_app/attrappe.dart';
+import 'package:rosenweg_messenger_app/messenger/ablage/ablage.dart';
+import 'package:rosenweg_messenger_app/messenger/attrappe.dart';
+import 'package:rosenweg_messenger_app/messenger/dienst.dart';
+import 'package:rosenweg_messenger_app/messenger/speicher.dart';
+import 'package:rosenweg_messenger_app/seiten/einstellungen.dart';
+import 'package:rosenweg_messenger_app/seiten/gespraech.dart';
 import 'package:rosenweg_messenger_app/seiten/haupt.dart';
 
 void main() {
   setUpAll(() => Protokoll.nurKonsole = true);
 
-  Future<Attrappe> zeigen(WidgetTester t, Size groesse) async {
+  late AttrappeBroker broker;
+  late MessengerDienst d;
+
+  Future<void> zeigen(WidgetTester t, Size groesse) async {
     t.view.physicalSize = groesse;
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
-    final a = Attrappe();
-    final s = RosenwegSitzung(appAngaben, transport: a);
+    final server = AttrappeServer(antwortVerzoegerung: null);
+    broker = AttrappeBroker(server);
+    d = MessengerDienst(
+      zugang: AttrappeZugang(),
+      api: AttrappeStore(server),
+      transport: broker,
+      speicher: NachrichtenSpeicher(SpeicherAblage()),
+      geraetId: () async => 'dev_test',
+      notfallWiederholung: const Duration(hours: 1),
+    );
+    final s = RosenwegSitzung(appAngaben, transport: Attrappe());
     await s.starten();
-    await t.pumpWidget(RosenwegRahmen(sitzung: s, inhalt: (_) => Haupt(sitzung: s)));
+    await t.pumpWidget(RosenwegRahmen(
+      sitzung: s,
+      inhalt: (_) => Haupt(sitzung: s, dienst: d, einstellungen: MessengerEinstellungen(AppSpeicher.imSpeicher())),
+    ));
+    await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
     await t.pumpAndSettle();
-    return a;
   }
 
-  testWidgets('Handy: Navigation unten, Konto laedt /api/auth/me', (t) async {
-    final a = await zeigen(t, const Size(412, 860));
-    expect(find.byType(NavigationBar), findsOneWidget);
-    expect(find.byType(NavigationRail), findsNothing);
-    expect(find.textContaining('Willkommen'), findsOneWidget);
-    await t.tap(find.text('Mein Konto'));
+  Future<void> ende(WidgetTester t) async {
+    await t.pumpWidget(const SizedBox());
+    d.dispose();
+    await t.pump(const Duration(seconds: 2));
+  }
+
+  testWidgets('Handy: Chatliste, Chat oeffnen, senden mit Haekchen', (t) async {
+    await zeigen(t, const Size(412, 860));
+    expect(find.text('Notfall'), findsOneWidget);
+    expect(find.text('Ankündigungen'), findsWidgets);
+    expect(find.text('Bewohner'), findsOneWidget);
+    expect(find.text('Lena Probst'), findsOneWidget, reason: 'DM zeigt das Gegenueber');
+    expect(find.text('1'), findsOneWidget, reason: 'Ungelesen Velokeller');
+    await t.tap(find.text('Bewohner'));
     await t.pumpAndSettle();
-    expect(find.text('erika.muster@example.org'), findsOneWidget);
-    expect(a.anfragen.any((r) => r.pfad == '/api/auth/me'), isTrue);
+    expect(find.text('Wer hat einen Akkuschrauber zum Ausleihen?'), findsOneWidget);
+    expect(find.text('Hans Beispiel'), findsOneWidget);
+    await t.enterText(find.byType(TextField).last, 'Ich komme vorbei');
+    await t.tap(find.byTooltip('Senden'));
+    await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+    await t.pumpAndSettle();
+    expect(find.text('Ich komme vorbei'), findsOneWidget);
+    expect(broker.gesendet.any((s) => s.topic == 'group/bewohner/msg/7' && s.text.contains('Ich komme vorbei')), isTrue);
+    expect(find.byType(HaekchenAnzeige), findsWidgets);
+    await ende(t);
   });
 
-  testWidgets('Einträge: Liste mit Suche, Neu nur mit Schreibrecht, Fehler der API am Feld', (t) async {
-    final a = await zeigen(t, const Size(412, 860));
-    await t.tap(find.text('Einträge'));
+  testWidgets('Kanal ohne Schreibrecht: kein Eingabefeld', (t) async {
+    await zeigen(t, const Size(412, 860));
+    await t.tap(find.text('Ankündigungen').first);
     await t.pumpAndSettle();
-    expect(find.text('Velokeller aufräumen'), findsOneWidget);
-    await t.enterText(find.byType(TextField).first, 'Lampe');
-    await t.pumpAndSettle();
-    expect(find.text('Velokeller aufräumen'), findsNothing);
-    expect(find.text('Lampe im Treppenhaus ersetzen'), findsOneWidget);
+    expect(find.textContaining('Nur-Lese-Kanal'), findsOneWidget);
+    expect(find.byTooltip('Senden'), findsNothing);
+    await ende(t);
+  });
 
-    await t.tap(find.text('Neu'));
+  testWidgets('Desktop: Liste links, Chat rechts wie der Web-Messenger', (t) async {
+    await zeigen(t, const Size(1280, 800));
+    expect(find.text('Chat auswählen'), findsOneWidget);
+    await t.tap(find.text('Velokeller'));
     await t.pumpAndSettle();
-    await t.tap(find.text('Speichern'));
+    expect(find.text('Aufräumen am 14. um 10 Uhr?'), findsOneWidget);
+    expect(find.text('Velokeller'), findsNWidgets(2), reason: 'Liste und Kopf des Chats');
+    await ende(t);
+  });
+
+  testWidgets('Nachricht: Menue mit Reaktion und Antworten', (t) async {
+    await zeigen(t, const Size(412, 860));
+    await t.tap(find.text('Bewohner'));
     await t.pumpAndSettle();
-    expect(find.text('Bitte die markierten Felder prüfen.'), findsWidgets);
-    await t.enterText(find.byType(TextFormField), 'Velokeller aufräumen');
-    await t.tap(find.text('Speichern'));
+    await t.longPress(find.text('Ich, steht vor meiner Tür.'));
     await t.pumpAndSettle();
-    expect(find.text('Diesen Eintrag gibt es schon.'), findsOneWidget);
-    await t.enterText(find.byType(TextFormField), 'Neue Glühbirne');
+    expect(find.text('Antworten'), findsOneWidget);
+    expect(find.text('Für alle löschen'), findsNothing, reason: 'fremde Nachricht');
+    await t.tap(find.text('Antworten'));
+    await t.pumpAndSettle();
+    expect(find.text('Antwort an Lena Probst'), findsOneWidget);
+    await t.longPress(find.text('Danke für die Blumen im Treppenhaus!'));
+    await t.pumpAndSettle();
+    expect(find.text('Bearbeiten'), findsOneWidget);
+    await t.tap(find.text('👍'));
+    await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await t.pumpAndSettle();
+    expect(find.text('👍 1'), findsOneWidget);
+    await ende(t);
+  });
+
+  testWidgets('Notfall: rotes Fenster bis Verstanden; Krisenband', (t) async {
+    await zeigen(t, const Size(412, 860));
+    broker.vonAussen('sys/crisis', '{"active":true}', retain: true);
+    broker.vonAussen('bcast/notfall/msg/11',
+        jsonEncode({'clientMsgId': 'c_n', 'ts': DateTime.now().millisecondsSinceEpoch, 'body': 'Rauch im Treppenhaus'}));
+    await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+    await t.pumpAndSettle();
+    expect(find.textContaining('Notfall-/Offline-Modus aktiv'), findsOneWidget);
+    expect(find.text('🚨 NOTFALL'), findsOneWidget);
+    expect(find.text('Rauch im Treppenhaus'), findsWidgets);
+    await t.tap(find.text('Verstanden'));
+    await t.pumpAndSettle();
+    expect(find.text('🚨 NOTFALL'), findsNothing);
+    expect(broker.gesendet.any((s) => s.topic == 'receipt/notfall/7' && s.text.contains('read')), isTrue);
+    await ende(t);
+  });
+
+  testWidgets('Verbindung weg: Band mit Neu verbinden', (t) async {
+    await zeigen(t, const Size(412, 860));
+    broker.abreissen();
+    await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
     await t.pump();
-    await t.tap(find.text('Speichern'));
+    expect(find.text('Neu verbinden'), findsOneWidget);
+    await t.tap(find.text('Neu verbinden'));
+    await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
     await t.pumpAndSettle();
-    expect(find.text('Neuer Eintrag'), findsNothing);
-    expect(a.anfragen.where((r) => r.methode == 'POST').length, 2);
-    // neu geladen; die Suche "Lampe" gilt noch
-    await t.enterText(find.byType(TextField).first, 'Glüh');
-    await t.pumpAndSettle();
-    expect(find.text('Neue Glühbirne'), findsOneWidget);
+    expect(find.text('Neu verbinden'), findsNothing);
+    await ende(t);
   });
 
-  testWidgets('Konto-Menue: Einstellungen mit Rosenweg-Teil und Abschnitt der App', (t) async {
+  testWidgets('Einstellungen: Rosenweg-Teil und Toene der App', (t) async {
     await zeigen(t, const Size(412, 860));
     await t.tap(find.byTooltip('Konto'));
     await t.pumpAndSettle();
@@ -74,26 +151,10 @@ void main() {
     await t.pumpAndSettle();
     expect(find.byType(RosenwegEinstellungenSeite), findsOneWidget);
     expect(find.text('Anmeldung'), findsOneWidget);
-    await t.scrollUntilVisible(find.text('Sortierung'), 200,
+    await t.scrollUntilVisible(find.text('Ankündigungen als Fenster'), 200,
         scrollable: find.descendant(of: find.byType(RosenwegEinstellungenSeite), matching: find.byType(Scrollable)).first);
-    expect(find.text('Kurze Einträge'), findsOneWidget);
-  });
-
-  testWidgets('Desktop (Station): Leiste links', (t) async {
-    await zeigen(t, const Size(1280, 800));
-    expect(find.byType(NavigationRail), findsOneWidget);
-    expect(find.byType(NavigationBar), findsNothing);
-  });
-
-  testWidgets('Fehler zeigt Nochmals und laedt neu', (t) async {
-    final a = await zeigen(t, const Size(412, 860));
-    a.erzwungen['GET /api/auth/me'] = (status: 503, json: {'error': 'Wartung'});
-    await t.tap(find.text('Mein Konto'));
-    await t.pumpAndSettle();
-    expect(find.text('Nochmals'), findsOneWidget);
-    await t.tap(find.text('Nochmals'));
-    await t.pumpAndSettle();
-    expect(find.text('erika.muster@example.org'), findsOneWidget);
+    expect(find.text('Töne'), findsOneWidget);
+    await ende(t);
   });
 
   test('Kennung, Ordner und Logo passen zusammen', () {

@@ -42,6 +42,7 @@ Vor dem Commit `pubspec_overrides.yaml` entfernen und `flutter pub get` laufen l
 | Ordner | Inhalt |
 |---|---|
 | `lib/app.dart` | `RosenwegApp`: Kennung `ch.rosenweg4303.messenger`, Name, Logo |
+| `lib/messenger/` | Messenger-Kern: Protokoll, Zugang, MQTT, Ablage, Dienst – siehe [docs/aufbau.md](docs/aufbau.md) |
 | `lib/seiten/` | die Seiten der App (`RosenwegGeruest`: Handy unten, Desktop links) |
 | `lib/attrappe.dart` | Vorführdaten statt der API (Tests, Bildschirmfotos) |
 | `assets/logo/` | Logo aus dem Baukasten der Basis: `sh assets/logo/erzeugen.sh ../rosenweg-basis` |

@@ -1,0 +1,336 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+/// Messenger ohne Server: message-store, Broker und Zugang im Speicher, mit
+/// erfundenen Personen (keine echten). Fuer Tests, Bildschirmfotos und
+/// `--dart-define=RW_ATTRAPPE=1`.
+library;
+
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:rosenweg_basis/rosenweg_basis.dart' show mqttThemaPasst;
+
+import 'mqtt/transport.dart';
+import 'protokoll.dart';
+import 'store_api.dart';
+import 'zugang.dart';
+
+/// Unsigniertes JWT mit [inhalt] (die Attrappe prueft keine Signatur).
+String attrappenJwt(Map<String, Object?> inhalt) {
+  String b(Object o) => base64Url.encode(utf8.encode(jsonEncode(o))).replaceAll('=', '');
+  return '${b({'alg': 'none', 'typ': 'JWT'})}.${b(inhalt)}.x';
+}
+
+/// Der "Server": Gespraeche, Nachrichten, Bestaetigungen, Verzeichnis.
+class AttrappeServer {
+  AttrappeServer({this.ich = '7', this.antwortVerzoegerung = const Duration(seconds: 1)}) {
+    final jetzt = DateTime.now();
+    gespraeche.addAll([
+      {'id': 'notfall', 'kind': 'bcast', 'title': 'Notfall', 'topic_prefix': 'bcast/notfall', 'role': 'member', 'member_count': 40},
+      {'id': 'allgemein', 'kind': 'bcast', 'title': 'Ankündigungen', 'topic_prefix': 'bcast/allgemein', 'role': 'member', 'member_count': 40},
+      {'id': 'bewohner', 'kind': 'group', 'title': 'Bewohner', 'topic_prefix': 'group/bewohner', 'role': 'member', 'member_count': 4},
+      {'id': 'grp-velokeller', 'kind': 'group', 'title': 'Velokeller', 'topic_prefix': 'group/grp-velokeller', 'role': 'admin', 'member_count': 3},
+      {
+        'id': 'dm-0123456789abcdef0123',
+        'kind': 'dm',
+        'title': null,
+        'topic_prefix': 'dm/dm-0123456789abcdef0123',
+        'role': 'member',
+        'member_count': 2,
+        'metadata': {'participants': [ich, '12']},
+      },
+    ]);
+    void n(String conv, String von, String text, Duration vor, {String? prio}) => _ablegen(conv, {
+          'senderId': von,
+          'clientMsgId': 'c_${jetzt.subtract(vor).millisecondsSinceEpoch}_attr${verlauf.length}',
+          'ts': jetzt.subtract(vor).millisecondsSinceEpoch,
+          'body': text,
+          'priority': ?prio,
+        });
+    n('allgemein', '11', 'Am Samstag ist von 9 bis 12 Uhr Wasser abgestellt (Haus 9).', const Duration(days: 2));
+    n('bewohner', '11', 'Wer hat einen Akkuschrauber zum Ausleihen?', const Duration(hours: 5));
+    n('bewohner', '12', 'Ich, steht vor meiner Tür.', const Duration(hours: 4, minutes: 50));
+    n('bewohner', ich, 'Danke für die Blumen im Treppenhaus!', const Duration(hours: 1));
+    n('grp-velokeller', '13', 'Aufräumen am 14. um 10 Uhr?', const Duration(minutes: 30));
+    for (final g in gespraeche) {
+      if (g['id'] == 'grp-velokeller') g['unread'] = 1;
+    }
+  }
+
+  final String ich;
+
+  /// Nach so langer Zeit bestaetigen die anderen eigene Nachrichten
+  /// (zugestellt, dann gelesen). null = nie.
+  final Duration? antwortVerzoegerung;
+
+  final gespraeche = <Map<String, dynamic>>[];
+  final verlauf = <Map<String, dynamic>>[];
+  final personen = const [
+    {'id': '11', 'name': 'Hans Beispiel', 'email': 'hans@example.org', 'stweg': '9'},
+    {'id': '12', 'name': 'Lena Probst', 'email': 'lena@example.org', 'stweg': '11'},
+    {'id': '13', 'name': 'Rolf Muster', 'email': 'rolf@example.org', 'stweg': '9'},
+  ];
+
+  /// Bestaetigungen `conv|cmid` → uid → read?
+  final quittungen = <String, Map<String, bool>>{};
+  var _id = 0;
+
+  Map<String, dynamic> _ablegen(String conv, Map<String, dynamic> p) {
+    final g = gespraeche.firstWhere((g) => g['id'] == conv);
+    final m = {
+      'id': ++_id,
+      'conv_id': conv,
+      'sender_id': '${p['senderId']}',
+      'kind': g['kind'],
+      'body': p['body'],
+      'ciphertext': p['ciphertext'],
+      'client_msg_id': p['clientMsgId'],
+      'created_at': DateTime.fromMillisecondsSinceEpoch(p['ts'] as int? ?? DateTime.now().millisecondsSinceEpoch).toUtc().toIso8601String(),
+      'reply_to': p['replyTo'],
+      'edited_at': null,
+      'deleted_at': null,
+      'media': p['media'],
+      'priority': p['priority'],
+      'reactions': <Map<String, dynamic>>[],
+    };
+    verlauf.add(m);
+    g['updated_at'] = m['created_at'];
+    return m;
+  }
+
+  Map<String, dynamic>? _finden(String conv, String cmid) {
+    for (final m in verlauf) {
+      if (m['conv_id'] == conv && m['client_msg_id'] == cmid) return m;
+    }
+    return null;
+  }
+}
+
+/// Zugang der Attrappe (Erika Muster, erfunden).
+class AttrappeZugang implements MessengerZugang {
+  AttrappeZugang({this.server = 'https://chat.example.org', this.ich = '7', this.gruppen = const ['bewohner']});
+  final String server;
+  final String ich;
+  final List<String> gruppen;
+  var abgemeldet = false;
+
+  /// Naechstes [holen] wirft das (Tests).
+  Object? fehler;
+  MessengerKonto? _k;
+
+  @override
+  MessengerKonto? get bekannt => _k;
+  @override
+  bool get geteilt => false;
+
+  @override
+  Future<MessengerKonto> holen({bool erzwingen = false}) async {
+    final f = fehler;
+    if (f != null) {
+      fehler = null;
+      throw f;
+    }
+    final bis = DateTime.now().add(const Duration(hours: 1));
+    return _k = MessengerKonto.ausToken(
+        server,
+        attrappenJwt({
+          'sub': ich,
+          'name': 'Erika Muster',
+          'groups': gruppen,
+          'exp': bis.millisecondsSinceEpoch ~/ 1000,
+        }))!;
+  }
+
+  @override
+  Future<void> abmelden() async {
+    abgemeldet = true;
+    _k = null;
+  }
+}
+
+/// REST der Attrappe.
+class AttrappeStore implements StoreApi {
+  AttrappeStore(this.s);
+  final AttrappeServer s;
+  final aufrufe = <String>[];
+
+  @override
+  Future<MqttDaten> mqttToken(String geraetId) async {
+    aufrufe.add('token');
+    return MqttDaten(benutzer: 'msg-${s.ich}', passwort: attrappenJwt({'sub': s.ich}), gilt: const Duration(hours: 1));
+  }
+
+  @override
+  Future<List<Gespraech>> gespraeche() async {
+    aufrufe.add('gespraeche');
+    return [for (final g in s.gespraeche) Gespraech.ausJson(Map.of(g))];
+  }
+
+  @override
+  Future<VerlaufSeite> verlauf(String convId, {int? seit, int? vor, int limit = 100}) async {
+    aufrufe.add('verlauf $convId ${seit ?? ''} ${vor ?? ''}');
+    var l = s.verlauf.where((m) => m['conv_id'] == convId).toList();
+    if (seit != null) l = l.where((m) => (m['id'] as int) > seit).toList();
+    if (vor != null) l = l.where((m) => (m['id'] as int) < vor).toList();
+    var mehr = false;
+    if (seit == null && l.length > limit) {
+      mehr = true;
+      l = l.sublist(l.length - limit);
+    } else if (seit != null && l.length > limit) {
+      l = l.sublist(0, limit);
+    }
+    return (
+      nachrichten: [
+        for (final m in l)
+          Nachricht.ausVerlauf({
+            ...m,
+            if (m['deleted_at'] != null) ...{'body': null, 'deleted': true},
+            if (m['sender_id'] == s.ich) 'receipt': _quittung(convId, m['client_msg_id'] as String),
+          })
+      ],
+      mehr: mehr,
+    );
+  }
+
+  Map<String, int> _quittung(String conv, String cmid) {
+    final q = s.quittungen['$conv|$cmid'] ?? const {};
+    final g = s.gespraeche.firstWhere((g) => g['id'] == conv);
+    final of = g['kind'] == 'dm' ? 1 : ((g['member_count'] as int) - 1);
+    return {'delivered': q.length, 'read': q.values.where((r) => r).length, 'of': of};
+  }
+
+  @override
+  Future<void> gelesen(String convId) async {
+    aufrufe.add('gelesen $convId');
+    for (final g in s.gespraeche) {
+      if (g['id'] == convId) g['unread'] = 0;
+    }
+  }
+
+  @override
+  Future<void> reagieren(String convId, String clientMsgId, String emoji, {required bool hinzu}) async {
+    aufrufe.add('reagieren $clientMsgId $emoji $hinzu');
+  }
+
+  @override
+  Future<void> loeschen(String convId, String clientMsgId) async {
+    aufrufe.add('loeschen $clientMsgId');
+    s._finden(convId, clientMsgId)?['deleted_at'] = DateTime.now().toIso8601String();
+  }
+
+  @override
+  Future<void> bearbeiten(String convId, String clientMsgId, String text) async {
+    aufrufe.add('bearbeiten $clientMsgId');
+    final m = s._finden(convId, clientMsgId);
+    if (m != null) {
+      m['body'] = text;
+      m['edited_at'] = DateTime.now().toIso8601String();
+    }
+  }
+
+  @override
+  Future<List<Person>> verzeichnis() async => [for (final p in s.personen) Person.ausJson(p)];
+}
+
+/// Broker der Attrappe: verteilt an passende Abos, speichert Nachrichten
+/// beim "Server" und laesst die anderen nach [AttrappeServer.antwortVerzoegerung]
+/// bestaetigen.
+class AttrappeBroker implements MessengerTransport {
+  AttrappeBroker(this.s);
+  final AttrappeServer s;
+  final _eingang = StreamController<MqttEingang>.broadcast();
+  final _verloren = StreamController<void>.broadcast();
+  final abos = <String>{};
+  final gesendet = <({String topic, String text, bool behalten})>[];
+  final behalten = <String, String>{'sys/crisis': '{"active":false}'};
+  var _verbunden = false;
+
+  /// Naechstes [verbinden] wirft das (Tests).
+  Object? fehler;
+  MqttVerbindungsDaten? zuletzt;
+
+  @override
+  Stream<MqttEingang> get eingang => _eingang.stream;
+  @override
+  Stream<void> get verloren => _verloren.stream;
+  @override
+  bool get verbunden => _verbunden;
+
+  @override
+  Future<void> verbinden(MqttVerbindungsDaten d) async {
+    final f = fehler;
+    if (f != null) {
+      fehler = null;
+      throw f;
+    }
+    zuletzt = d;
+    _verbunden = true;
+  }
+
+  @override
+  void abonnieren(Map<String, int> topics) {
+    abos.addAll(topics.keys);
+    for (final e in behalten.entries) {
+      if (topics.keys.any((f) => mqttThemaPasst(f, e.key))) {
+        scheduleMicrotask(() => _eingang.add(MqttEingang(e.key, e.value, behalten: true)));
+      }
+    }
+  }
+
+  @override
+  void abbestellen(Iterable<String> topics) => abos.removeAll(topics);
+
+  /// Wie vom Broker (eine andere Person, der Server).
+  void vonAussen(String topic, String text, {bool retain = false}) {
+    if (retain) behalten[topic] = text;
+    final t = nachrichtenTopic(topic);
+    if (t != null) {
+      try {
+        s._ablegen(t.convId, jsonDecode(text) as Map<String, dynamic>);
+      } catch (_) {}
+    }
+    if (_verbunden && abos.any((f) => mqttThemaPasst(f, topic))) _eingang.add(MqttEingang(topic, text, behalten: false));
+  }
+
+  /// Verbindung reisst ab (Tests).
+  void abreissen() {
+    _verbunden = false;
+    _verloren.add(null);
+  }
+
+  @override
+  bool senden(String topic, String text, {int qos = 1, bool behalten = false}) {
+    if (!_verbunden) return false;
+    gesendet.add((topic: topic, text: text, behalten: behalten));
+    if (behalten) this.behalten[topic] = text;
+    final t = nachrichtenTopic(topic);
+    if (t != null) {
+      final p = jsonDecode(text) as Map<String, dynamic>;
+      s._ablegen(t.convId, p);
+      _bestaetigen(t.convId, '${p['clientMsgId']}');
+    }
+    final q = quittungLive(topic, (jsonDecode(text) as Map).cast<String, dynamic>());
+    if (q != null) (s.quittungen['${q.convId}|${q.clientMsgId}'] ??= {})[q.userId] = q.gelesen;
+    if (abos.any((f) => mqttThemaPasst(f, topic))) {
+      scheduleMicrotask(() => _eingang.add(MqttEingang(topic, text)));
+    }
+    return true;
+  }
+
+  void _bestaetigen(String conv, String cmid) {
+    final v = s.antwortVerzoegerung;
+    if (v == null) return;
+    final andere = s.personen.map((p) => p['id']!).take(conv.startsWith('dm-') ? 1 : 3).toList();
+    void alle(bool gelesen) {
+      for (final u in andere) {
+        (s.quittungen['$conv|$cmid'] ??= {})[u] = gelesen;
+        vonAussen('receipt/$conv/$u', quittungsNutzlast(cmid, gelesen: gelesen));
+      }
+    }
+
+    Timer(v, () => alle(false));
+    Timer(v * 3, () => alle(true));
+  }
+
+  @override
+  Future<void> trennen() async => _verbunden = false;
+}
