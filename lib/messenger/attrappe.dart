@@ -6,8 +6,11 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
-import 'package:rosenweg_basis/rosenweg_basis.dart' show mqttThemaPasst;
+import 'package:rosenweg_basis/rosenweg_basis.dart' show ApiFehler, mqttThemaPasst;
+
+import 'e2e/krypto.dart';
 
 import 'mqtt/transport.dart';
 import 'protokoll.dart';
@@ -72,6 +75,22 @@ class AttrappeServer {
 
   /// Bestaetigungen `conv|cmid` → uid → read?
   final quittungen = <String, Map<String, bool>>{};
+
+  /// Ende-zu-Ende: Lena (12) hat ein Geraet; eigene melden sich an.
+  final lena = P256Paar.neu();
+  late final geraete = <String, List<Map<String, dynamic>>>{
+    '12': [
+      {'device_id': 'dev_lena', 'pubkey': lena.oeffentlichB64, 'revoked_at': null, 'last_seen': null},
+    ],
+  };
+
+  /// Verlauf fuer neue Geraete (`/api/link/backfill`): deviceId → Eintraege.
+  final backfill = <String, List<Map<String, dynamic>>>{};
+
+  /// Offene Verlaufsanfragen fuer eigene Geraete.
+  final anfragen = <Map<String, dynamic>>[];
+  final entscheide = <Map<String, dynamic>>[];
+  final medien = <String, ({Uint8List bytes, bool verschluesselt, String typ})>{};
   var _id = 0;
 
   Map<String, dynamic> _ablegen(String conv, Map<String, dynamic> p) {
@@ -229,6 +248,84 @@ class AttrappeStore implements StoreApi {
 
   @override
   Future<List<Person>> verzeichnis() async => [for (final p in s.personen) Person.ausJson(p)];
+
+  @override
+  Future<Gespraech?> anlegen({required String art, required List<String> mitglieder, String? titel}) async {
+    aufrufe.add('anlegen $art ${mitglieder.join(',')}');
+    final paar = ([s.ich, ...mitglieder]..sort()).join('|');
+    final id = art == 'dm' ? 'dm-${paar.hashCode.toRadixString(16).padLeft(20, '0')}' : 'grp-${s.gespraeche.length}';
+    var g = s.gespraeche.where((g) => g['id'] == id).firstOrNull;
+    if (g == null) {
+      g = {
+        'id': id,
+        'kind': art,
+        'title': titel,
+        'topic_prefix': '$art/$id',
+        'role': art == 'group' ? 'admin' : 'member',
+        'member_count': mitglieder.length + 1,
+        'metadata': {'participants': [s.ich, ...mitglieder]},
+      };
+      s.gespraeche.add(g);
+    }
+    return Gespraech.ausJson(Map.of(g));
+  }
+
+  @override
+  Future<Object?> json(String methode, String pfad, [Object? koerper]) async {
+    final u = Uri.parse(pfad);
+    final b = koerper is Map ? koerper : const {};
+    final w = u.pathSegments;
+    aufrufe.add('$methode ${u.path}');
+    switch ((methode, w.length > 1 ? w[1] : '')) {
+      case ('POST', 'devices') when w.length == 2:
+        final l = s.geraete[s.ich] ??= [];
+        l.removeWhere((d) => d['device_id'] == b['deviceId']);
+        l.add({'device_id': b['deviceId'], 'pubkey': b['pubkey'], 'revoked_at': null, 'last_seen': null, 'label': b['label']});
+        return {'ok': true};
+      case ('GET', 'keys'):
+        return {'userId': w[2], 'keys': s.geraete[w[2]] ?? const []};
+      case ('GET', 'history'):
+        return {'messages': s.verlauf.where((m) => m['conv_id'] == w[2]).toList()};
+      case ('GET', 'link') when w[2] == 'devices':
+        return {
+          'devices': [
+            for (final d in s.geraete[s.ich] ?? const <Map<String, dynamic>>[]) {'deviceId': d['device_id'], 'pubkey': d['pubkey'], 'label': d['label']},
+          ],
+        };
+      case ('GET', 'link') when w[2] == 'backfill':
+        return {'entries': s.backfill.remove(u.queryParameters['deviceId']) ?? const []};
+      case ('POST', 'link') when w[2] == 'backfill':
+        (s.backfill['${b['targetDeviceId']}'] ??= []).addAll([for (final e in b['entries'] as List) (e as Map).cast<String, dynamic>()]);
+        return {'ok': true};
+      case ('POST', 'link') when w[2] == 'requests' && w.length == 3:
+        return {'status': 'none', 'otherDevices': 0};
+      case ('GET', 'link') when w[2] == 'requests':
+        final l = List.of(s.anfragen);
+        s.anfragen.clear();
+        return {'requests': l};
+      case ('POST', 'link') when w.length == 5 && w[4] == 'challenge':
+        return {'requestId': w[3], 'nonce': 'nonce-${w[3]}'};
+      case ('POST', 'link') when w.length == 5 && w[4] == 'decision':
+        s.entscheide.add({'id': w[3], ...b.cast<String, dynamic>()});
+        return {'ok': true};
+    }
+    return null;
+  }
+
+  @override
+  Future<String> hochladen(String convId, Uint8List bytes, {required String name, required String typ, required bool verschluesselt}) async {
+    final id = 'm${s.medien.length + 1}';
+    s.medien[id] = (bytes: bytes, verschluesselt: verschluesselt, typ: typ);
+    aufrufe.add('hochladen $convId $verschluesselt');
+    return id;
+  }
+
+  @override
+  Future<Uint8List> herunterladen(String mediaId) async {
+    final m = s.medien[mediaId];
+    if (m == null) throw ApiFehler(404, 'not found');
+    return m.bytes;
+  }
 }
 
 /// Broker der Attrappe: verteilt an passende Abos, speichert Nachrichten
@@ -329,6 +426,22 @@ class AttrappeBroker implements MessengerTransport {
 
     Timer(v, () => alle(false));
     Timer(v * 3, () => alle(true));
+    if (conv.startsWith('dm-')) Timer(v * 4, () => antworten(conv, 'Gern geschehen! 🌹'));
+  }
+
+  /// Lena (12) schreibt in [conv], verschluesselt fuer alle Geraete beider Seiten.
+  void antworten(String conv, String text) {
+    final ziele = [
+      for (final d in [...?s.geraete[s.ich], ...?s.geraete['12']]) (deviceId: '${d['device_id']}', pubkey: '${d['pubkey']}'),
+    ];
+    final p = {
+      'senderId': '12',
+      'clientMsgId': neueClientMsgId(),
+      'ts': DateTime.now().millisecondsSinceEpoch,
+      'ciphertext': dmVerschluesseln(text, ziele),
+    };
+    s._ablegen(conv, p);
+    vonAussen('dm/$conv/msg/12', jsonEncode(p));
   }
 
   @override

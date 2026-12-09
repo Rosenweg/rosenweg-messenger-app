@@ -170,7 +170,7 @@ packages:
     source: hosted
     version: "0.7.15"
   desktop_drop:
-    dependency: transitive
+    dependency: "direct main"
     description:
       name: desktop_drop
       sha256: "47ded09c85909edfed644fd4cbb5051b040d0aed5c79e7e062ea4b3b7156dbe4"
@@ -854,7 +854,7 @@ packages:
     source: hosted
     version: "2.1.8"
   pointycastle:
-    dependency: transitive
+    dependency: "direct main"
     description:
       name: pointycastle
       sha256: "92aa3841d083cc4b0f4709b5c74fd6409a3e6ba833ffc7dc6a8fee096366acf5"

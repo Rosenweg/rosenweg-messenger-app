@@ -6,13 +6,27 @@ library;
 
 import 'protokoll.dart';
 import 'store_api.dart';
-import 'zugang.dart';
+
+/// Was die Verschluesselung vom Dienst braucht.
+class DmUmfeld {
+  DmUmfeld({required this.api, required this.geraetId, required this.eigeneIdLesen, required this.gespraeche, required this.neuLesbar});
+  final StoreApi api;
+  final String geraetId;
+  final String? Function() eigeneIdLesen;
+  String? get eigeneId => eigeneIdLesen();
+
+  /// Alle bekannten Gespraeche (fuer den Abgleich zwischen Geraeten).
+  final Iterable<Gespraech> Function() gespraeche;
+
+  /// Neuer Verlauf von einem anderen Geraet: Unlesbares nochmals versuchen.
+  final void Function() neuLesbar;
+}
 
 /// Ende-zu-Ende fuer Direktnachrichten (`ecdh-p256-aesgcm-v1`, Stufe 1b).
 abstract class DmVerschluesselung {
   /// Nach dem Verbinden: Geraeteschluessel anmelden (`POST /api/devices`),
   /// Verlauf anderer Geraete holen (`/api/link/backfill`).
-  Future<void> bereit(StoreApi api, MessengerKonto konto, String geraetId);
+  Future<void> bereit(DmUmfeld umfeld);
 
   /// Klartext oder null (nicht fuer dieses Geraet verschluesselt).
   Future<String?> entschluesseln(Gespraech g, Nachricht n);
@@ -28,13 +42,16 @@ abstract class DmVerschluesselung {
   void inbox(InboxArt art, Map<String, dynamic> ereignis);
 
   bool get kann;
+
+  /// Abmelden/Widerruf: Geraeteschluessel und Abgleich vergessen.
+  Future<void> vergessen();
 }
 
 /// Stufe 1a: keine Direktnachrichten (Anzeige "kommt mit Stufe 1b").
 class OhneDm implements DmVerschluesselung {
   const OhneDm();
   @override
-  Future<void> bereit(StoreApi api, MessengerKonto konto, String geraetId) async {}
+  Future<void> bereit(DmUmfeld umfeld) async {}
   @override
   Future<String?> entschluesseln(Gespraech g, Nachricht n) async => null;
   @override
@@ -46,6 +63,8 @@ class OhneDm implements DmVerschluesselung {
   void inbox(InboxArt art, Map<String, dynamic> ereignis) {}
   @override
   bool get kann => false;
+  @override
+  Future<void> vergessen() async {}
 }
 
 /// Hinweise an die Person (Ton, Vibration; ab 1c Systemmeldungen, FCM,

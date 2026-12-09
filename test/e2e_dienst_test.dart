@@ -1,0 +1,163 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Stufe 1b: Direktnachrichten Ende-zu-Ende und Medien gegen die Attrappe.
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:rosenweg_basis/rosenweg_basis.dart';
+import 'package:rosenweg_messenger_app/messenger/ablage/ablage.dart';
+import 'package:rosenweg_messenger_app/messenger/attrappe.dart';
+import 'package:rosenweg_messenger_app/messenger/dienst.dart';
+import 'package:rosenweg_messenger_app/messenger/e2e/dm.dart';
+import 'package:rosenweg_messenger_app/messenger/e2e/krypto.dart';
+import 'package:rosenweg_messenger_app/messenger/speicher.dart';
+import 'package:rosenweg_messenger_app/messenger/zugang.dart';
+
+Future<void> warten([int ms = 50]) => Future<void>.delayed(Duration(milliseconds: ms));
+
+const dmId = 'dm-0123456789abcdef0123';
+
+void main() {
+  setUpAll(() => Protokoll.nurKonsole = true);
+
+  late AttrappeServer server;
+  late AttrappeStore store;
+  late AttrappeBroker broker;
+  late E2eDm e2e;
+  late MessengerDienst d;
+
+  Future<MessengerDienst> starten({AttrappeServer? s, String geraet = 'dev_test'}) async {
+    server = s ?? AttrappeServer(antwortVerzoegerung: null);
+    store = AttrappeStore(server);
+    broker = AttrappeBroker(server);
+    final ablage = SpeicherAblage();
+    e2e = E2eDm(geheim: GeheimAblage.imSpeicher(), ablage: ablage, syncAbstand: const Duration(hours: 1));
+    d = MessengerDienst(
+      zugang: AttrappeZugang(),
+      api: store,
+      transport: broker,
+      speicher: NachrichtenSpeicher(ablage),
+      geraetId: () async => geraet,
+      dm: e2e,
+    );
+    await d.starten();
+    await warten(300);
+    return d;
+  }
+
+  tearDown(() => d.dispose());
+
+  test('Geraet meldet sich mit Schluessel und Signaturschluessel an', () async {
+    await starten();
+    final l = server.geraete['7']!;
+    expect(l.single['device_id'], 'dev_test');
+    expect(unb64(l.single['pubkey'] as String).length, 65);
+    expect(e2e.eigenerFingerabdruck, fingerabdruck(l.single['pubkey'] as String));
+  });
+
+  test('DM: nur Chiffrat geht raus, Lena und eigene Geraete koennen lesen', () async {
+    await starten();
+    final n = await d.senden(dmId, 'Geheim 🌹');
+    expect(n.text, 'Geheim 🌹');
+    final p = jsonDecode(broker.gesendet.lastWhere((x) => x.topic.startsWith('dm/')).text) as Map;
+    expect(p.containsKey('body'), isFalse);
+    final ct = p['ciphertext'] as Map;
+    expect((ct['perDevice'] as Map).keys, unorderedEquals(['dev_lena', 'dev_test']));
+    expect(dmEntschluesseln(ct, server.lena, 'dev_lena'), 'Geheim 🌹');
+  });
+
+  test('DM von Lena wird entschluesselt, Antwort-Vorschau bleibt neutral', () async {
+    await starten();
+    broker.antworten(dmId, 'Hallo Erika');
+    await warten(200);
+    final l = await d.speicher.nachrichten(dmId);
+    expect(l.last.text, 'Hallo Erika');
+    expect(d.unlesbar(l.last), isFalse);
+  });
+
+  test('Gegenueber ohne Geraet: Senden wirft verstaendlich', () async {
+    await starten();
+    server.geraete.remove('12');
+    await expectLater(d.senden(dmId, 'x'), throwsA(isA<KeinGegenueberGeraet>()));
+  });
+
+  test('Medien in Gruppen: Klartext hoch, Beschreibung lesbar', () async {
+    await starten();
+    final bytes = Uint8List.fromList(utf8.encode('PNG…'));
+    final n = await d.medienSenden('bewohner', name: 'foto.png', bytes: bytes, typ: 'image/png', text: 'Schau');
+    final p = jsonDecode(broker.gesendet.last.text) as Map;
+    expect(p['body'], 'Schau');
+    expect((p['media'] as Map)['mtype'], 'image');
+    expect(server.medien.values.single.verschluesselt, isFalse);
+    expect(await d.medienLaden(n.medien!), bytes);
+  });
+
+  test('Medien in DMs: Chiffrat hoch, Schluessel nur im E2E-Text', () async {
+    await starten();
+    final bytes = Uint8List.fromList(List.generate(5000, (i) => i % 256));
+    await d.medienSenden(dmId, name: 'plan.pdf', bytes: bytes, typ: 'application/pdf');
+    final p = jsonDecode(broker.gesendet.lastWhere((x) => x.topic.startsWith('dm/')).text) as Map;
+    expect(p.containsKey('media'), isFalse);
+    final hoch = server.medien.values.single;
+    expect(hoch.verschluesselt, isTrue);
+    expect(hoch.bytes, isNot(bytes));
+    final klar = dmEntschluesseln(p['ciphertext'], server.lena, 'dev_lena');
+    final m = medienAusKlartext(klar)!;
+    expect(m.medien['filename'], 'plan.pdf');
+    expect(bytesEntschluesseln(hoch.bytes, m.medien['key'] as String, m.medien['iv'] as String), bytes);
+    // zweites Geraet laedt und entschluesselt selbst
+    final d1 = d;
+    await starten(s: server, geraet: 'dev_zwei');
+    expect(await d.medienLaden(m.medien), bytes);
+    d1.dispose();
+  });
+
+  test('Verlauf von einem anderen Geraet (Backfill) macht Alte lesbar', () async {
+    final s = AttrappeServer(antwortVerzoegerung: null);
+    final alt = P256Paar.neu();
+    s.geraete['7'] = [
+      {'device_id': 'dev_alt', 'pubkey': alt.oeffentlichB64, 'revoked_at': null, 'last_seen': null},
+    ];
+    // Nachricht nur fuer das alte Geraet
+    final b = dmVerschluesseln('Von früher', [(deviceId: 'dev_alt', pubkey: alt.oeffentlichB64)]);
+    s.verlauf.add({
+      'id': 99, 'conv_id': dmId, 'sender_id': '12', 'kind': 'dm', 'body': null, 'ciphertext': b,
+      'client_msg_id': 'c_alt', 'created_at': DateTime.now().toUtc().toIso8601String(), 'reactions': <Map<String, dynamic>>[],
+    });
+    await starten(s: s);
+    var n = (await d.speicher.nachrichten(dmId)).firstWhere((n) => n.clientMsgId == 'c_alt');
+    expect(d.unlesbar(n), isTrue);
+    // das alte Geraet schiebt nach
+    final neu = server.geraete['7']!.firstWhere((x) => x['device_id'] == 'dev_test');
+    server.backfill['dev_test'] = [
+      {'convId': dmId, 'origMsgId': 99, 'ciphertext': dmVerschluesseln('Von früher', [(deviceId: 'dev_test', pubkey: neu['pubkey'] as String)])},
+    ];
+    await e2e.abgleichen();
+    await warten(100);
+    n = (await d.speicher.nachrichten(dmId)).firstWhere((n) => n.clientMsgId == 'c_alt');
+    expect(n.text, 'Von früher');
+  });
+
+  test('Dieses Geraet schiebt seinen Verlauf an ein neues eigenes Geraet nach', () async {
+    await starten();
+    await d.senden(dmId, 'Erste');
+    final neu = P256Paar.neu();
+    server.geraete['7']!.add({'device_id': 'dev_neu', 'pubkey': neu.oeffentlichB64, 'revoked_at': null, 'last_seen': null});
+    await e2e.abgleichen();
+    final e = server.backfill['dev_neu']!;
+    expect(dmEntschluesseln(e.single['ciphertext'], neu, 'dev_neu'), 'Erste');
+  });
+
+  test('Verlaufsanfrage bestaetigen: signierter Entscheid', () async {
+    await starten();
+    final neu = P256Paar.neu();
+    server.anfragen.add({'id': 5, 'deviceId': 'dev_neu', 'pubkey': neu.oeffentlichB64, 'label': 'Pixel​ 9', 'createdAt': DateTime.now().toIso8601String()});
+    await e2e.abgleichen();
+    expect(e2e.anfragen.single.name, 'Pixel 9');
+    await e2e.entscheiden(e2e.anfragen.single, true);
+    final x = server.entscheide.single;
+    expect(x['decision'], 'confirm');
+    expect(x['sigFormat'], 'p1363');
+    expect(unb64(x['signature'] as String).length, 64);
+  });
+}

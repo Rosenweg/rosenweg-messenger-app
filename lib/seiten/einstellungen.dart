@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:rosenweg_basis/rosenweg_basis.dart';
 
 import '../messenger/dienst.dart';
+import '../messenger/e2e/dm.dart';
 import '../messenger/erweiterungen.dart';
 import '../messenger/protokoll.dart';
 
@@ -131,6 +132,11 @@ List<Widget> messengerEinstellungen(MessengerEinstellungen e, MessengerDienst d)
               titel: 'Zugang',
               wert: d.zugang.geteilt ? 'Geteiltes Rosenweg-Telefon (über Rosenweg Gerät)' : 'Eigenes Gerät (Zugang an der Website)',
             ),
+            if (d.dm is E2eDm && (d.dm as E2eDm).eigenerFingerabdruck != null)
+              EinstellungsWert(
+                titel: 'Schlüssel dieses Geräts',
+                wert: '${(d.dm as E2eDm).eigenerFingerabdruck} (Direktnachrichten Ende-zu-Ende)',
+              ),
             EinstellungsLink(
               titel: 'Neu verbinden',
               symbol: Icons.refresh,

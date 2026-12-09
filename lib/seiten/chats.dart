@@ -5,6 +5,7 @@ import 'package:rosenweg_basis/rosenweg_basis.dart';
 import '../messenger/dienst.dart';
 import '../messenger/protokoll.dart';
 import 'gespraech.dart';
+import 'neuer_chat.dart';
 
 /// Liste links, Chat rechts (ab 840 px), sonst Liste → Chat als Seite.
 class ChatsSeite extends StatelessWidget {
@@ -54,16 +55,29 @@ class _GespraechsListeState extends State<GespraechsListe> {
           final l = q.isEmpty ? alle : alle.where((g) => d.titel(g).toLowerCase().contains(q)).toList();
           return Column(children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
-              child: TextField(
-                controller: _suche,
-                decoration: const InputDecoration(
-                  prefixIcon: Icon(Icons.search),
-                  hintText: 'Chat suchen',
-                  isDense: true,
-                  border: OutlineInputBorder(),
+              padding: const EdgeInsets.fromLTRB(12, 10, 4, 6),
+              child: Row(children: [
+                Expanded(
+                  child: TextField(
+                    controller: _suche,
+                    decoration: const InputDecoration(
+                      prefixIcon: Icon(Icons.search),
+                      hintText: 'Chat suchen',
+                      isDense: true,
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
                 ),
-              ),
+                if (d.dmMoeglich)
+                  IconButton(
+                    tooltip: 'Neuer Chat',
+                    icon: const Icon(Icons.add_comment_outlined),
+                    onPressed: () async {
+                      final id = await neuerChat(context, d);
+                      if (id != null) widget.waehlen(id);
+                    },
+                  ),
+              ]),
             ),
             Expanded(
               child: alle.isEmpty

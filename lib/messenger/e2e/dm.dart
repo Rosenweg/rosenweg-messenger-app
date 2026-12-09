@@ -1,0 +1,477 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+/// Direktnachrichten Ende-zu-Ende (Stufe 1b), Ablauf wie `pwa/app.js`:
+/// Geraet anmelden (`POST /api/devices`, Signaturschluessel mit Besitzbeweis),
+/// Schluessel der Gegenseite holen (`GET /api/keys/<uid>`), an alle Geraete
+/// beider Seiten verschluesseln, Verlauf zwischen Geraeten abgleichen
+/// (`/api/link/backfill`, `/api/link/requests`).
+library;
+
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:rosenweg_basis/rosenweg_basis.dart' show Protokoll;
+
+import '../ablage/ablage_basis.dart';
+import '../erweiterungen.dart';
+import '../protokoll.dart';
+import '../zugang.dart' show GeheimAblage;
+import 'krypto.dart';
+import 'krypto.dart' as krypto;
+
+/// Das Gegenueber hat noch kein Geraet angemeldet.
+class KeinGegenueberGeraet implements Exception {
+  @override
+  String toString() =>
+      'Das Gegenüber hat den Messenger noch nicht geöffnet – die verschlüsselte Nachricht geht, sobald es sich einmal angemeldet hat.';
+}
+
+/// Offene Verlaufsanfrage eines neuen eigenen Geraets.
+class Verlaufsanfrage {
+  Verlaufsanfrage({required this.id, required this.deviceId, required this.pubkey, this.label, this.zeit});
+  final String id;
+  final String deviceId;
+  final String pubkey;
+  final String? label;
+  final DateTime? zeit;
+  String get fingerabdruck => krypto.fingerabdruck(pubkey);
+
+  /// Wie `sauberText` der PWA: Steuerzeichen weg, hoechstens 40 Zeichen.
+  String get name {
+    final t = (label ?? '').replaceAll(RegExp(r'[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]', unicode: true), '');
+    final r = t.runes.take(40);
+    final s = String.fromCharCodes(r).trim();
+    return s.isEmpty ? 'unbekannt' : s;
+  }
+}
+
+class E2eDm extends ChangeNotifier implements DmVerschluesselung {
+  E2eDm({required this.geheim, required this.ablage, this.geraetName = 'Rosenweg Messenger (App)', this.syncAbstand = const Duration(minutes: 5)});
+
+  final GeheimAblage geheim;
+
+  /// Ablage des Speichers (wird beim Widerruf mit geleert).
+  final Ablage ablage;
+  final String geraetName;
+  final Duration syncAbstand;
+
+  static const _schluesselName = 'messenger_e2e';
+  static const _backfillDatei = 'e2e-backfill.json';
+  static const _wasserDatei = 'e2e-wasserzeichen.json';
+  static const _aktivTage = 45;
+
+  DmUmfeld? _u;
+  P256Paar? _ecdh;
+  P256Paar? _sig;
+  String? _geraet;
+  Map<String, dynamic>? _backfill; // "<conv>:<id>" → Buendel
+  final _schluesselCache = <String, ({DateTime zeit, List<ZielGeraet> keys})>{};
+  final _gefragt = <String>{};
+  Timer? _syncTimer;
+  Timer? _syncIntervall;
+  var _synct = false;
+
+  /// Anfragen anderer eigener Geraete, die hier bestaetigt werden sollen.
+  final anfragen = <Verlaufsanfrage>[];
+
+  /// Kurzer Hinweis fuer die Person (Banner), null = keiner.
+  String? hinweis;
+  String? _letzterAnfrageStand;
+
+  /// Fingerabdruck des eigenen Schluessels (Einstellungen).
+  String? get eigenerFingerabdruck => _ecdh == null ? null : fingerabdruck(_ecdh!.oeffentlichB64);
+  String? get geraetId => _geraet;
+
+  @override
+  bool get kann => true;
+
+  // ── Schluessel ──
+
+  Future<void> _schluesselLaden(String geraetId) async {
+    if (_ecdh != null && _geraet == geraetId) return;
+    final roh = await geheim.lesen(_schluesselName);
+    Map? j;
+    try {
+      j = roh == null ? null : jsonDecode(roh) as Map?;
+    } catch (_) {}
+    // Schluessel und Geraete-ID gehoeren zusammen (wie crypto.js): andere ID = neues Paar
+    if (j != null && j['deviceId'] == geraetId && j['ecdh'] is String && j['sig'] is String) {
+      _ecdh = P256Paar.aus(j['ecdh'] as String);
+      _sig = P256Paar.aus(j['sig'] as String);
+    } else {
+      final paare = await compute(_neuePaare, null);
+      _ecdh = P256Paar.aus(paare.$1);
+      _sig = P256Paar.aus(paare.$2);
+      await geheim.setzen({
+        _schluesselName: jsonEncode({'deviceId': geraetId, 'ecdh': _ecdh!.privatB64, 'sig': _sig!.privatB64}),
+      });
+    }
+    _geraet = geraetId;
+  }
+
+  static (String, String) _neuePaare(void _) => (P256Paar.neu().privatB64, P256Paar.neu().privatB64);
+
+  // ── DmVerschluesselung ──
+
+  @override
+  Future<void> bereit(DmUmfeld u) async {
+    _u = u;
+    await _schluesselLaden(u.geraetId);
+    await _backfillLaden();
+    await _anmelden(u);
+    _syncPlanen(const Duration(seconds: 3));
+    _syncIntervall ??= Timer.periodic(syncAbstand, (_) => _syncPlanen(Duration.zero));
+  }
+
+  Future<void> _anmelden(DmUmfeld u) async {
+    final body = {
+      'deviceId': u.geraetId,
+      'label': geraetName,
+      'pubkey': _ecdh!.oeffentlichB64,
+      'alg': dmAlg,
+      'sigPubkey': _sig!.oeffentlichB64,
+    };
+    final r = await u.api.json('POST', '/api/devices', body);
+    if (r is Map && r['sigBind'] == 'required') {
+      // Bestandsgeraet: Signaturschluessel nur mit Besitzbeweis des E2E-Schluessels
+      final c = await u.api.json('POST', '/api/devices/sig-bind/challenge', {'deviceId': u.geraetId});
+      if (c is! Map || c['nonce'] is! String || c['ephPub'] is! String) return;
+      final mac = sigBindBeweis(_ecdh!, c['ephPub'] as String, c['nonce'] as String, u.geraetId, _sig!.oeffentlichB64);
+      await u.api.json('POST', '/api/devices', {
+        ...body,
+        'bind': {'nonce': c['nonce'], 'mac': mac},
+      });
+    }
+  }
+
+  @override
+  Future<String?> entschluesseln(Gespraech g, Nachricht n) async {
+    final ich = _ecdh;
+    final id = _geraet;
+    if (ich == null || id == null) return null;
+    var t = n.chiffrat == null ? null : dmEntschluesseln(n.chiffrat, ich, id);
+    if (t == null && n.serverId != null) {
+      // Verlauf von vor diesem Geraet: ein anderes Geraet hat ihn fuer uns neu verschluesselt
+      final b = (await _backfillLaden())['${n.convId}:${n.serverId}'];
+      if (b != null) t = dmEntschluesseln(b, ich, id);
+    }
+    return t;
+  }
+
+  @override
+  Future<Map<String, dynamic>> verschluesseln(Gespraech g, String klartext) async {
+    final u = _u;
+    final ich = u?.eigeneId;
+    if (u == null || ich == null || _ecdh == null) throw StateError('Verschlüsselung noch nicht bereit.');
+    final gegenueber = g.partner(ich);
+    final andere = gegenueber == null ? const <ZielGeraet>[] : await _schluessel(gegenueber);
+    if (andere.isEmpty) throw KeinGegenueberGeraet();
+    final meine = await _schluessel(ich);
+    final ziele = [...andere, ...meine];
+    return compute(_verschluesselnIso, (klartext, ziele));
+  }
+
+  static Map<String, dynamic> _verschluesselnIso((String, List<ZielGeraet>) a) => dmVerschluesseln(a.$1, a.$2);
+
+  /// Oeffentliche Schluessel aller nicht widerrufenen Geraete (60 s im Speicher).
+  Future<List<ZielGeraet>> _schluessel(String uid, {bool frisch = false}) async {
+    final c = _schluesselCache[uid];
+    if (!frisch && c != null && DateTime.now().difference(c.zeit) < const Duration(seconds: 60)) return c.keys;
+    final r = await _u!.api.json('GET', '/api/keys/${Uri.encodeComponent(uid)}');
+    final l = r is Map && r['keys'] is List ? r['keys'] as List : const [];
+    final keys = <ZielGeraet>[
+      for (final k in l)
+        if (k is Map && k['pubkey'] is String && k['revoked_at'] == null) (deviceId: '${k['device_id']}', pubkey: k['pubkey'] as String),
+    ];
+    _schluesselCache[uid] = (zeit: DateTime.now(), keys: keys);
+    return keys;
+  }
+
+  @override
+  void schluesselGeaendert() {
+    _schluesselCache.clear();
+    _syncPlanen(const Duration(seconds: 1));
+  }
+
+  @override
+  void inbox(InboxArt art, Map<String, dynamic> ereignis) {
+    if (art == InboxArt.verlaufsAnfrage) {
+      unawaited(_pruefeAnfragen());
+    } else if (art == InboxArt.verlaufsEntscheid) {
+      final meins = ereignis['deviceId'] == _geraet;
+      final wer = 'Gerät: ${Verlaufsanfrage(id: '', deviceId: '', pubkey: '', label: '${ereignis['label'] ?? ''}').name}';
+      final d = ereignis['decision'];
+      if (d == 'confirmed') {
+        _hinweisen(meins ? 'Bestätigt: dein Verlauf wird übertragen.' : 'Verlauf für neues Gerät bestätigt. $wer');
+        if (meins) {
+          _syncPlanen(const Duration(seconds: 3));
+          Timer(const Duration(seconds: 30), () => _syncPlanen(Duration.zero));
+        }
+      } else if (d == 'denied') {
+        _hinweisen(meins ? 'Verlauf abgelehnt: es wird nichts übertragen.' : 'Verlaufsanfrage abgelehnt. $wer');
+      }
+      anfragen.removeWhere((a) => a.id == '${ereignis['requestId'] ?? ereignis['id']}');
+      notifyListeners();
+    }
+  }
+
+  @override
+  Future<void> vergessen() async {
+    _syncTimer?.cancel();
+    _syncIntervall?.cancel();
+    _syncIntervall = null;
+    _ecdh = null;
+    _sig = null;
+    _geraet = null;
+    _backfill = null;
+    _schluesselCache.clear();
+    anfragen.clear();
+    await geheim.setzen({_schluesselName: null});
+  }
+
+  void _hinweisen(String t) {
+    hinweis = t;
+    notifyListeners();
+  }
+
+  void hinweisWeg() {
+    hinweis = null;
+    notifyListeners();
+  }
+
+  // ── Abgleich zwischen Geraeten ──
+
+  void _syncPlanen(Duration d) {
+    _syncTimer?.cancel();
+    _syncTimer = Timer(d, () => unawaited(abgleichen()));
+  }
+
+  /// Wie `syncDevices` der PWA: anfragen, pruefen, holen, nachschieben.
+  Future<void> abgleichen() async {
+    if (_synct || _u == null || _ecdh == null) return;
+    _synct = true;
+    try {
+      await _verlaufAnfragen();
+      await _pruefeAnfragen();
+      await _backfillHolen();
+      await _nachschieben();
+    } catch (e) {
+      Protokoll.schreiben('Messenger: Geräteabgleich', e);
+    } finally {
+      _synct = false;
+    }
+  }
+
+  Future<Map<String, dynamic>> _backfillLaden() async {
+    if (_backfill != null) return _backfill!;
+    try {
+      final t = await ablage.lesen(_backfillDatei);
+      _backfill = t == null ? {} : Map<String, dynamic>.from(jsonDecode(t) as Map);
+    } catch (_) {
+      _backfill = {};
+    }
+    return _backfill!;
+  }
+
+  Future<void> _backfillHolen() async {
+    final u = _u!;
+    final r = await u.api.json('GET', '/api/link/backfill?deviceId=${Uri.encodeComponent(u.geraetId)}');
+    final l = r is Map && r['entries'] is List ? r['entries'] as List : const [];
+    if (l.isEmpty) return;
+    final b = await _backfillLaden();
+    for (final e in l) {
+      if (e is Map && e['convId'] != null && e['origMsgId'] != null && e['ciphertext'] != null) {
+        b['${e['convId']}:${e['origMsgId']}'] = e['ciphertext'];
+      }
+    }
+    // GET ist einmalig (Server loescht danach): sofort sichern
+    await ablage.schreiben(_backfillDatei, jsonEncode(b));
+    u.neuLesbar();
+  }
+
+  Future<void> _verlaufAnfragen() async {
+    final u = _u!;
+    final r = await u.api.json('POST', '/api/link/requests', {'deviceId': u.geraetId});
+    if (r is! Map) return;
+    final st = r['status'];
+    if (st == 'open') {
+      final id = '${(r['request'] as Map?)?['id']}';
+      if (_letzterAnfrageStand != 'open:$id') {
+        _letzterAnfrageStand = 'open:$id';
+        _hinweisen('Warte auf Bestätigung durch dein anderes Gerät … (Schlüssel ${eigenerFingerabdruck ?? ''})');
+      }
+    } else if (st == 'none') {
+      if (_letzterAnfrageStand != 'none') {
+        _letzterAnfrageStand = 'none';
+        if (u.gespraeche().any((g) => g.istDm)) {
+          _hinweisen('Kein anderes Gerät von dir angemeldet: alte Einzelchats können nicht wiederhergestellt werden.');
+        }
+      }
+    } else {
+      _letzterAnfrageStand = '$st';
+    }
+  }
+
+  Future<void> _pruefeAnfragen() async {
+    final u = _u;
+    if (u == null) return;
+    final r = await u.api.json('GET', '/api/link/requests?deviceId=${Uri.encodeComponent(u.geraetId)}');
+    final l = r is Map && r['requests'] is List ? r['requests'] as List : const [];
+    var neu = false;
+    for (final q in l) {
+      if (q is! Map || q['pubkey'] is! String) continue;
+      final id = '${q['id']}';
+      if ('${q['deviceId']}'.startsWith('hist-') || !_gefragt.add(id)) continue;
+      anfragen.add(Verlaufsanfrage(
+        id: id,
+        deviceId: '${q['deviceId']}',
+        pubkey: q['pubkey'] as String,
+        label: q['label'] as String?,
+        zeit: DateTime.tryParse('${q['createdAt']}')?.toLocal(),
+      ));
+      neu = true;
+    }
+    if (neu) notifyListeners();
+  }
+
+  /// Bestaetigen oder ablehnen (mit Besitzbeweis); bestaetigt = Verlauf nur an
+  /// dieses Geraet mit diesem Schluessel nachschieben.
+  Future<void> entscheiden(Verlaufsanfrage a, bool ok) async {
+    final u = _u;
+    if (u == null) return;
+    anfragen.remove(a);
+    notifyListeners();
+    final fp = a.fingerabdruck; // selbst berechnet
+    final decision = ok ? 'confirm' : 'deny';
+    final c = await u.api.json('POST', '/api/link/requests/${Uri.encodeComponent(a.id)}/challenge', {'deviceId': u.geraetId});
+    if (c is! Map || c['nonce'] is! String) return;
+    final text = ['rw-history-decision-v1', a.id, decision, c['nonce'], fp, u.geraetId].join('|');
+    final sig = b64(_sig!.signieren(utf8.encode(text)));
+    await u.api.json('POST', '/api/link/requests/${Uri.encodeComponent(a.id)}/decision', {
+      'deviceId': u.geraetId,
+      'decision': decision,
+      'nonce': c['nonce'],
+      'signature': sig,
+      'sigFormat': 'p1363',
+    });
+    if (ok) unawaited(_nachschieben(nur: (deviceId: a.deviceId, pubkey: a.pubkey), fp: fp));
+  }
+
+  bool _kuerzlich(Object? ts) {
+    final t = ts == null ? null : DateTime.tryParse('$ts');
+    return t == null || DateTime.now().difference(t) < const Duration(days: _aktivTage);
+  }
+
+  /// Lesbaren DM-Verlauf fuer eigene andere und fremde Geraete neu
+  /// verschluesseln (`autoBackfillDevices`). Wasserzeichen je Gespraech,
+  /// Geraet und Schluessel verhindern doppelte Arbeit.
+  Future<void> _nachschieben({ZielGeraet? nur, String? fp}) async {
+    final u = _u!;
+    final ich = u.eigeneId;
+    if (ich == null) return;
+    Map<String, dynamic> wz;
+    try {
+      final t = await ablage.lesen(_wasserDatei);
+      wz = t == null ? {} : Map<String, dynamic>.from(jsonDecode(t) as Map);
+    } catch (_) {
+      wz = {};
+    }
+    var geaendert = false;
+    final meine = <({String deviceId, String pubkey, String owner})>[];
+    try {
+      final r = await u.api.json('GET', '/api/link/devices');
+      for (final d in (r is Map && r['devices'] is List ? r['devices'] as List : const [])) {
+        if (d is Map && d['pubkey'] is String && d['deviceId'] != u.geraetId && _kuerzlich(d['lastSeen'])) {
+          meine.add((deviceId: '${d['deviceId']}', pubkey: d['pubkey'] as String, owner: ich));
+        }
+      }
+    } catch (e) {
+      Protokoll.schreiben('Messenger: eigene Geräte', e);
+    }
+    for (final g in u.gespraeche().where((g) => g.istDm).toList()) {
+      final peer = g.partner(ich);
+      final fremde = <({String deviceId, String pubkey, String owner})>[];
+      if (peer != null) {
+        try {
+          final r = await u.api.json('GET', '/api/keys/${Uri.encodeComponent(peer)}');
+          for (final k in (r is Map && r['keys'] is List ? r['keys'] as List : const [])) {
+            if (k is Map && k['pubkey'] is String && k['revoked_at'] == null && _kuerzlich(k['last_seen'])) {
+              fremde.add((deviceId: '${k['device_id']}', pubkey: k['pubkey'] as String, owner: peer));
+            }
+          }
+        } catch (_) {}
+      }
+      final ziele = [
+        for (final t in [...meine, ...fremde])
+          if (!t.deviceId.startsWith('hist-') && (nur == null || (t.deviceId == nur.deviceId && t.pubkey == nur.pubkey))) t,
+      ];
+      if (ziele.isEmpty) continue;
+      final lesbar = <({int id, String senderId, Object? createdAt, String klar})>[];
+      try {
+        final r = await u.api.json('GET', '/api/history/${Uri.encodeComponent(g.id)}?limit=1000');
+        for (final m in (r is Map && r['messages'] is List ? r['messages'] as List : const [])) {
+          if (m is! Map || m['ciphertext'] == null || m['id'] == null) continue;
+          final k = dmEntschluesseln(m['ciphertext'], _ecdh!, u.geraetId);
+          if (k != null) lesbar.add((id: (m['id'] as num).toInt(), senderId: '${m['sender_id']}', createdAt: m['created_at'], klar: k));
+        }
+      } catch (e) {
+        Protokoll.schreiben('Messenger: Verlauf fürs Nachschieben', e);
+        continue;
+      }
+      if (lesbar.isEmpty) continue;
+      final maxId = lesbar.map((m) => m.id).reduce((a, b) => a > b ? a : b);
+      for (final d in ziele) {
+        final pk = d.pubkey;
+        final key = '${g.id}:${d.deviceId}:${pk.substring(pk.length > 16 ? pk.length - 16 : 0)}';
+        if (((wz[key] as num?) ?? 0) >= maxId) continue;
+        if (!await _schluesselUnveraendert(d, fp)) continue;
+        final eintraege = <Map<String, dynamic>>[];
+        for (final m in lesbar) {
+          try {
+            eintraege.add({
+              'convId': g.id,
+              'origMsgId': m.id,
+              'senderId': m.senderId,
+              'createdAt': m.createdAt,
+              'ciphertext': dmVerschluesseln(m.klar, [(deviceId: d.deviceId, pubkey: pk)]),
+            });
+          } catch (_) {}
+        }
+        if (eintraege.isEmpty) continue;
+        try {
+          await u.api.json('POST', '/api/link/backfill', {'targetDeviceId': d.deviceId, 'targetPubkey': pk, 'entries': eintraege});
+          wz[key] = maxId;
+          geaendert = true;
+        } catch (e) {
+          Protokoll.schreiben('Messenger: Verlauf nachschieben', e);
+        }
+      }
+    }
+    if (geaendert) await ablage.schreiben(_wasserDatei, jsonEncode(wz));
+  }
+
+  /// Direkt vor dem Verschluesseln: aktueller Schluessel des Zielgeraets noch
+  /// derselbe (und bei Bestaetigung derselbe Fingerabdruck)?
+  Future<bool> _schluesselUnveraendert(({String deviceId, String pubkey, String owner}) d, String? fp) async {
+    try {
+      final r = await _u!.api.json('GET', '/api/keys/${Uri.encodeComponent(d.owner)}');
+      final l = [
+        for (final k in (r is Map && r['keys'] is List ? r['keys'] as List : const []))
+          if (k is Map && k['device_id'] == d.deviceId && k['revoked_at'] == null) k,
+      ];
+      final aktuell = l.isEmpty ? null : l.last['pubkey'];
+      if (aktuell != d.pubkey) return false;
+      if (fp != null && fingerabdruck(aktuell as String) != fp) return false;
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
+  void dispose() {
+    _syncTimer?.cancel();
+    _syncIntervall?.cancel();
+    super.dispose();
+  }
+}
