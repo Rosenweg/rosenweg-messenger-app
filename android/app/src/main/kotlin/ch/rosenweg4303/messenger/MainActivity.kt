@@ -1,13 +1,46 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package ch.rosenweg4303.messenger
 
+import android.content.Intent
+import android.os.Bundle
+import ch.rosenweg4303.messenger.sms.SmsKanal
+import ch.rosenweg4303.messenger.sms.SmsModus
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    private var sms: SmsKanal? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        // SMS-Bausteine an den Modus anpassen (geteilt: an, privat: aus), wie im Fork beim Start
+        Thread { SmsModus.abgleichen(applicationContext) }.start()
+        if (savedInstanceState == null) sms?.intentAuswerten(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        sms?.intentAuswerten(intent)
+    }
+
+    @Deprecated("Rolle als Standard-SMS-App (RoleManager) kommt hier zurueck")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (sms?.ergebnis(requestCode) != true) {
+            @Suppress("DEPRECATION")
+            super.onActivityResult(requestCode, resultCode, data)
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        if (sms?.rechte(requestCode) != true) super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        // SMS/MMS (lib/sms/sms_plattform.dart)
+        sms = SmsKanal(this, flutterEngine.dartExecutor.binaryMessenger)
         // Vordergrund-Dienst "Auch ohne Internet erreichbar" (lib/plattform/android_dienst.dart)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, MessengerDienst.KANAL).setMethodCallHandler { call, result ->
             val e = MessengerDienst.einstellungen(this)

@@ -2,6 +2,11 @@ allprojects {
     repositories {
         google()
         mavenCentral()
+        // nur org.fossify:mmslib (SMS/MMS, Stufe 2)
+        maven {
+            url = uri("https://www.jitpack.io")
+            content { includeGroup("org.fossify") }
+        }
     }
 }
 

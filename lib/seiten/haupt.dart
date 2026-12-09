@@ -12,17 +12,24 @@ import '../plattform/fcm.dart';
 import '../plattform/meldung_system.dart';
 import '../plattform/system_hinweise.dart';
 import '../plattform/tray_zaehler.dart';
+import '../sms/sms_dienst.dart';
+import '../sms/sms_plattform.dart';
 import 'chats.dart';
 import 'einstellungen.dart';
 import 'meldungen.dart';
+import 'sms_eingang.dart';
+import 'sms_verwaltung.dart';
 
 /// Die App nach der Anmeldung: Gerüst der Basis (Konto-Menü mit
 /// Einstellungen, Über, Abmelden), darunter die Chats. Handy: Liste, ein Tipp
 /// öffnet den Chat als eigene Seite. Desktop (ab 840 px): Liste links, Chat
 /// rechts – wie der Web-Messenger.
 class Haupt extends StatefulWidget {
-  const Haupt({super.key, required this.sitzung, this.dienst, this.einstellungen});
+  const Haupt({super.key, required this.sitzung, this.dienst, this.einstellungen, this.sms});
   final RosenwegSitzung sitzung;
+
+  /// SMS/MMS (Stufe 2); fuer Tests, sonst baut die Seite ihn (nur Android).
+  final SmsDienst? sms;
 
   /// Fuer Tests; sonst baut die Seite den Dienst selbst.
   final MessengerDienst? dienst;
@@ -35,6 +42,9 @@ class Haupt extends StatefulWidget {
 class _HauptState extends State<Haupt> with WidgetsBindingObserver {
   late final MessengerEinstellungen _e = widget.einstellungen ?? MessengerEinstellungen();
   late final MessengerDienst _d = widget.dienst ?? (attrappe ? messengerAttrappe(hinweise: AppHinweise(_e)) : _echt());
+  late final SmsDienst _sms = widget.sms ?? (attrappe || widget.dienst != null ? SmsDienst(_KeinSms(), moeglich: false) : SmsDienst.fuerPlattform());
+  StreamSubscription<SmsEingang>? _smsEingang;
+  StreamSubscription<String>? _smsFehler;
   void Function()? _austragen;
   final _oeffnen = StreamController<String>.broadcast();
   StreamSubscription<String>? _getippt;
@@ -74,6 +84,24 @@ class _HauptState extends State<Haupt> with WidgetsBindingObserver {
     });
     if (widget.dienst == null && !attrappe) unawaited(_plattform());
     unawaited(_d.starten());
+    _smsEingang = _sms.eingaenge.listen(_eingang);
+    _smsFehler = _sms.fehler.listen((t) {
+      if (mounted) zeigeMeldung(context, t, fehler: true);
+    });
+    unawaited(_sms.starten());
+  }
+
+  /// sms:-Link, Teilen, Tipp auf eine SMS-Meldung oder Verknuepfung.
+  Future<void> _eingang(SmsEingang e) async {
+    switch (e) {
+      case EingangZiel(:final ziel):
+        _ziel(ziel);
+      case EingangSms() || EingangTeilen():
+        await WidgetsBinding.instance.endOfFrame;
+        if (!mounted) return;
+        final id = await smsEingangBehandeln(context, e, dienst: _d, sms: _sms);
+        if (id != null) _oeffnen.add(id);
+    }
   }
 
   Future<void> _plattform() async {
@@ -91,6 +119,10 @@ class _HauptState extends State<Haupt> with WidgetsBindingObserver {
   }
 
   void _ziel(String? ziel) {
+    if (ziel != null && ziel.startsWith('sms:')) {
+      _oeffnen.add(ziel);
+      return;
+    }
     final id = chatAusZiel(ziel);
     if (id != null) _oeffnen.add(id);
   }
@@ -99,6 +131,8 @@ class _HauptState extends State<Haupt> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState s) {
     _vorn = s == AppLifecycleState.resumed;
     _d.sichtbar(_vorn);
+    // zurueck aus den Systemeinstellungen (Standard-Apps): Rolle neu pruefen
+    if (_vorn) unawaited(_sms.modusLaden());
   }
 
   @override
@@ -107,6 +141,9 @@ class _HauptState extends State<Haupt> with WidgetsBindingObserver {
     _austragen?.call();
     unawaited(_getippt?.cancel());
     unawaited(_oeffnen.close());
+    unawaited(_smsEingang?.cancel());
+    unawaited(_smsFehler?.cancel());
+    if (widget.sms == null) _sms.dispose();
     if (widget.dienst == null) _d.dispose();
     super.dispose();
   }
@@ -115,15 +152,19 @@ class _HauptState extends State<Haupt> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final app = widget.sitzung.app;
     return ListenableBuilder(
-      listenable: _d,
+      listenable: Listenable.merge([_d, _sms]),
       builder: (context, _) => RosenwegGeruest(
         titel: Text(app.name),
         logo: Padding(padding: const EdgeInsets.all(10), child: FarbLogo(sitzung: widget.sitzung, klein: true)),
         sitzung: widget.sitzung,
-        einstellungen: (_) => messengerEinstellungen(_e, _d),
+        einstellungen: (_) => [...messengerEinstellungen(_e, _d), if (_sms.moeglich) smsEinstellungen(_sms)],
         maxBreite: null,
         band: _baender(),
-        inhalt: MeldungsWache(dienst: _d, einstellungen: _e, child: ChatsSeite(dienst: _d, oeffnen: _oeffnen.stream)),
+        inhalt: MeldungsWache(
+          dienst: _d,
+          einstellungen: _e,
+          child: ChatsSeite(dienst: _d, oeffnen: _oeffnen.stream, sms: _sms),
+        ),
       ),
     );
   }
@@ -132,6 +173,7 @@ class _HauptState extends State<Haupt> with WidgetsBindingObserver {
     final l = [
       if (_d.krise) const KrisenBand(),
       if (_d.stand != DienstStand.live && _d.stand != DienstStand.start) VerbindungsBand(dienst: _d),
+      if (_sms.moeglich && (_sms.modus.einrichten || _sms.modus.rolleAbgeben)) SmsRolleBand(sms: _sms),
     ];
     if (l.isEmpty) return null;
     return Column(mainAxisSize: MainAxisSize.min, children: l);
@@ -180,6 +222,49 @@ class VerbindungsBand extends StatelessWidget {
           ),
           if (!verbinde && dienst.stand != DienstStand.widerrufen)
             TextButton(onPressed: () => dienst.neuVerbinden(erzwingen: true), child: const Text('Neu verbinden')),
+        ]),
+      ),
+    );
+  }
+}
+
+/// Kein SMS (Tests, Attrappe): ruft nie etwas.
+class _KeinSms implements SmsPlattform {
+  @override
+  Stream<Map<Object?, Object?>> get ereignisse => const Stream.empty();
+  @override
+  Future<Object?> rufen(String methode, [Map<String, Object?>? argumente]) async => null;
+}
+
+/// Geteiltes Telefon, noch nicht SMS-App: einrichten. Privat und noch
+/// SMS-App: Weg zu den Standard-Apps (wie der Hinweis im Fork).
+class SmsRolleBand extends StatelessWidget {
+  const SmsRolleBand({super.key, required this.sms});
+  final SmsDienst sms;
+
+  @override
+  Widget build(BuildContext context) {
+    final f = Theme.of(context).colorScheme;
+    final abgeben = sms.modus.rolleAbgeben;
+    return Material(
+      color: abgeben ? f.errorContainer : f.secondaryContainer,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        child: Row(children: [
+          Icon(Icons.sms_outlined, size: 18, color: abgeben ? f.onErrorContainer : f.onSecondaryContainer),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              abgeben
+                  ? 'Der Messenger ist noch Standard-SMS-App, nimmt hier aber keine SMS an. Bitte die gewohnte SMS-App wählen.'
+                  : 'Auf diesem geteilten Telefon kann der Messenger auch SMS und MMS.',
+              style: TextStyle(color: abgeben ? f.onErrorContainer : f.onSecondaryContainer),
+            ),
+          ),
+          TextButton(
+            onPressed: abgeben ? sms.standardAppsOeffnen : sms.rolleAnfragen,
+            child: Text(abgeben ? 'Standard-Apps öffnen' : 'Als SMS-App einrichten'),
+          ),
         ]),
       ),
     );

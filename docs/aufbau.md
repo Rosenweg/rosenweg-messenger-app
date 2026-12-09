@@ -33,6 +33,8 @@ lib/messenger/attrappe.dart    Server/Broker/Store-Attrappe für Tests und Vorf�
 lib/messenger/push_inhalt.dart FCM-Datennachricht → Meldung (Nachricht holen, DM entschlüsseln)
 lib/plattform/                 Systemmeldungen, FCM, Android-Dienst, Infobereich, Start beim Anmelden
 lib/seiten/                    Oberfläche (Chats, Gespräch, Meldungen, Einstellungen)
+lib/sms/                       SMS/MMS (Stufe 2): Modell, Kanal zu Android, SmsDienst
+android/.../messenger/sms/     SMS/MMS in Kotlin: Modus, Lesen, Senden, Empfang, Meldungen, geplant
 ```
 
 Die Seiten kennen nur `MessengerDienst`. Der Dienst kennt nur Schnittstellen
@@ -128,6 +130,73 @@ Der Notfall meldet sich immer, auf Android als Alarm (eigener Kanal
   Cloud Messaging hochladen) und die Fähigkeit „Push Notifications“
   (`aps-environment`) im Bereitstellungsprofil; bis dahin bekommt iOS kein
   Token und zeigt Meldungen nur bei offener App.
+
+## SMS und MMS (Stufe 2, nur Android)
+
+Wie der Kotlin-Fork `messages-rosenweg` (Fossify Messages + Rosenweg):
+SMS-Gespräche und Rosenweg-Chats stehen in **einer** Liste (`ChatsSeite`,
+SMS-Kennung `sms:<thread>`), angeheftete SMS zuerst, sonst nach Zeit.
+
+**Regel (RosenwegSmsModus.kt):** SMS nur auf geteilten Rosenweg-Telefonen
+(Rosenweg Gerät installiert = Provider `content://ch.rosenweg4303.telefon.anlage`
+auflösbar). Dort fragt die App die Rolle „Standard-SMS-App“ an (Band „Als
+SMS-App einrichten“, auch in den Einstellungen). Auf privaten Handys schaltet
+`SmsModus.abgleichen` alle SMS-Bausteine per PackageManager aus (die App steht
+dann nicht in der Auswahl der SMS-Apps); ist sie dort noch Standard-SMS-App,
+kommen ein Band und eine Systemmeldung mit dem Weg zu den Standard-Apps.
+Abgleich beim Start, nach Neustart/Update, beim Wechsel der SMS-App und alle
+30 Minuten. Web, Desktop und iOS: `SmsPlattform.moeglich` ist false, es wird
+nichts gerufen.
+
+| Teil | Kotlin (`android/.../sms/`) | Dart |
+|---|---|---|
+| Kanal | `SmsKanal` (Methoden `…/sms`, Ereignisse `…/sms_ereignisse`) | `SmsPlattform`, `KanalSmsPlattform` |
+| Rolle, Modus | `SmsModus`, `SmsModusEmpfang` | `SmsModus`, `SmsRolleBand` |
+| Lesen/Schreiben Telephony | `SmsLeser` (Threads, SMS, MMS-Teile, Suche, Kontakte, SIMs, Sperrliste, Export/Import) | `SmsDienst` |
+| Senden | `SmsSenden` (mehrteilig, gesendet/zugestellt, Dual-SIM, MMS über `org.fossify:mmslib`), `SmsGesendet`, `SmsZugestellt`, `MmsGesendet` | `SmsDienst.senden` |
+| Empfang | `SmsEmpfang` (SMS_DELIVER), mmslib-`PushReceiver` (WAP_PUSH_DELIVER) + `MmsEmpfang`, `KopflosSenden` (RESPOND_VIA_MESSAGE) | Ereignis `neu` |
+| Meldungen | `SmsMeldungen` (Nachrichtenstil, Direktantwort, Gelesen, Löschen, Sperrbildschirm, eigener Kanal je Gespräch), `MeldungAktion` | – |
+| Geplant | `SmsGeplant`, `GeplantWecker` (genau), `GeplantNeuStellen` (Neustart, Update, Zeit) | `SmsDienst.planen` |
+| Verknüpfungen | `SmsVerknuepfungen` (ShortcutManagerCompat) | – |
+| Eingang | Alias `.SmsEingang` (SENDTO/VIEW `sms: smsto: mms: mmsto:`), Alias `.Teilen` (SEND, SEND_MULTIPLE, immer an) | `smsEingangBehandeln` |
+| Zusätze | `SmsZusatz` (SharedPreferences, JSON): Einstellungen, angeheftet, Archiv, Papierkorb, Namen, Entwürfe, Stichwörter, geplant, SIM je Gespräch | `SmsDienst` liest/schreibt über den Kanal |
+
+Geteilte Dateien (Teilen) nimmt `TeilenPruefung` nur als fremde `content://`-URI
+mit Lesefreigabe an; `file://`, eigene Provider und `mms`/`sms`/`mms-sms` sind
+gesperrt (sonst könnte eine fremde App eigene Daten als MMS hinausschicken).
+Test: `android/app/src/test/.../TeilenPruefungTest.kt`.
+
+Funktionen wie im Fork: Anheften, Archiv (mit „archiviert lassen“, leeren),
+Papierkorb (Wiederherstellen, Leeren, nach 30 Tagen weg), Nummern sperren
+(Sperrliste von Android), unbekannte Nummern sperren, Stichwörter sperren
+(Import/Export als Textdatei), geplante Nachrichten, Entwürfe, Zeichenzähler,
+einfache Zeichen, Enter sendet, Zustellberichte, lange Nachricht als MMS,
+Gruppen-MMS, MMS-Grösse mit Bildverkleinerung, Sichtbarkeit auf dem
+Sperrbildschirm, Umbenennen, Details/Eigenschaften, Text auswählen, Kopieren,
+Weiterleiten, Teilen, Anhang speichern, gelesen/ungelesen, Nummer wählen und
+kopieren, zum Kontakt hinzufügen, vCard ansehen, Sprachnachricht abspielen,
+Suche, Export/Import von SMS und MMS (JSON wie Fossify Messages),
+Verknüpfungen, eigene Benachrichtigung je Gespräch, Personen verwalten,
+erneut senden, Meldung „nicht gesendet“.
+
+### Fehlt noch (SMS)
+
+- Mehrfachauswahl (Gespräche und Nachrichten markieren, „Alle auswählen“);
+  die Aktionen gibt es je Gespräch bzw. Nachricht.
+- Gesperrte **Nummern** importieren/exportieren (Stichwörter gehen).
+- Import aus XML (SMS Backup & Restore); nur JSON.
+- Sprachnachricht aufnehmen und Kontakt (vCard) als Anhang senden.
+- Videos werden für das MMS-Limit nicht verkleinert (nur Bilder).
+- Kontaktfotos als Bild in Liste und Meldung (es gibt Initialen).
+- Suche öffnet das Gespräch, springt aber nicht zur Nachricht.
+- Ausführliche Fehlertexte beim Senden (SendingErrors.kt); es kommt ein
+  allgemeiner Hinweis.
+- Nach einer Direktantwort verschwindet die Meldung (im Fork bleibt sie mit
+  der Antwort stehen).
+- Kein lokaler Spiegel der SMS (Room im Fork): sehr grosse Posteingänge laden
+  die Liste langsamer.
+- Noch nicht auf einem geteilten Telefon mit SIM ausprobiert (nur Build und
+  Tests mit Fake-Kanal).
 
 ## Lokale Ablage
 

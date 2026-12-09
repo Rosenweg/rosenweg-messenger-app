@@ -76,4 +76,11 @@ flutter {
 dependencies {
     // Benachrichtigung (flutter_local_notifications) ueber rosenweg_basis
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
+    // Stufe 2: SMS/MMS. MMS senden/empfangen mit org.fossify:mmslib (Open Source,
+    // Apache-2.0, ueber JitPack wie im Kotlin-Fork messages-rosenweg).
+    implementation("org.fossify:mmslib:1.0.1")
+    // Meldungen im Nachrichtenstil, Direktantwort, Verknuepfungen
+    implementation("androidx.core:core-ktx:1.13.1")
+    // TeilenPruefungTest (android/app/src/test)
+    testImplementation("junit:junit:4.13.2")
 }
