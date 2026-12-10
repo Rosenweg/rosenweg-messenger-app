@@ -2,9 +2,7 @@
 // SMS-Rest (Issue #15, Punkt 7): Mehrfachauswahl, gesperrte Nummern
 // importieren/exportieren, XML-Import, Sprachnachricht, vCard, Video,
 // Kontaktfotos, Sprung zur Nachricht, Fehlertexte, Gruppenabfrage, ungueltige Nummer.
-import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
