@@ -3,6 +3,7 @@ package ch.rosenweg4303.messenger
 
 import android.content.Intent
 import android.os.Bundle
+import ch.rosenweg4303.messenger.notfall.NotfallKanal
 import ch.rosenweg4303.messenger.sms.SmsKanal
 import ch.rosenweg4303.messenger.sms.SmsModus
 import io.flutter.embedding.android.FlutterActivity
@@ -11,6 +12,7 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     private var sms: SmsKanal? = null
+    private var notfall: MethodChannel? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -41,28 +43,26 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         // SMS/MMS (lib/sms/sms_plattform.dart)
         sms = SmsKanal(this, flutterEngine.dartExecutor.binaryMessenger)
-        // Vordergrund-Dienst "Auch ohne Internet erreichbar" (lib/plattform/android_dienst.dart)
+        // Vordergrund-Dienst "eigene Verbindung" (lib/plattform/android_dienst.dart). Starten und
+        // Stoppen macht der Zustellweg der Basis; hier nur, was der Dienst wissen muss.
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, MessengerDienst.KANAL).setMethodCallHandler { call, result ->
-            val e = MessengerDienst.einstellungen(this)
             when (call.method) {
-                "starten" -> {
-                    e.edit().putBoolean("an", true).putBoolean("geteilt", call.argument<Boolean>("geteilt") ?: false).apply()
-                    try {
-                        MessengerDienst.starten(this)
-                        result.success(true)
-                    } catch (x: Exception) {
-                        result.error("start", x.message, null)
-                    }
-                }
-                "stoppen" -> {
-                    e.edit().putBoolean("an", false).apply()
-                    MessengerDienst.stoppen(this)
+                "geteilt" -> {
+                    MessengerDienst.einstellungen(this).edit().putBoolean("geteilt", call.argument<Boolean>("geteilt") ?: false).apply()
                     result.success(true)
                 }
                 "laeuft" -> result.success(MessengerDienst.laeuft)
                 else -> result.notImplemented()
             }
         }
+        // Notfall-Alarm (notfall/NotfallKanal.kt); senden kann sie nach "bereit" aus Dart
+        notfall = NotfallKanal.anmelden(this, flutterEngine.dartExecutor.binaryMessenger)
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        NotfallKanal.abmelden(notfall)
+        notfall = null
+        super.cleanUpFlutterEngine(flutterEngine)
     }
 
     override fun onResume() {

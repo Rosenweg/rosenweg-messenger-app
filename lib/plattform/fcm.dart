@@ -50,7 +50,8 @@ Future<void> fcmEinrichten() async {
 /// Geteiltes Telefon? (fuer den Hintergrund ohne Sitzung gemerkt)
 Future<void> geteiltMerken(bool geteilt) async => (await AppSpeicher.app('messenger')).schreiben('geteilt', geteilt);
 
-Future<bool> _geteilt() async => (await (await AppSpeicher.app('messenger')).lesen('geteilt')) == true;
+/// Geteiltes Telefon? (gemerkt von der App, fuer Engines ohne Sitzung)
+Future<bool> geteiltGemerkt() async => (await (await AppSpeicher.app('messenger')).lesen('geteilt')) == true;
 
 /// Datennachricht, waehrend die App nicht im Vordergrund ist (eigener Isolate).
 @pragma('vm:entry-point')
@@ -59,7 +60,7 @@ Future<void> fcmImHintergrund(RemoteMessage r) async {
   DartPluginRegistrant.ensureInitialized();
   try {
     await firebaseBereit();
-    final m = await pushAuswerten(appAngaben, r.data, geteilt: await _geteilt()).timeout(const Duration(seconds: 20));
+    final m = await pushAuswerten(appAngaben, r.data, geteilt: await geteiltGemerkt()).timeout(const Duration(seconds: 20));
     if (m != null) await meldungZeigen(appAngaben, m);
   } catch (e) {
     Protokoll.schreiben('FCM: Meldung im Hintergrund', e);
@@ -83,7 +84,8 @@ class FcmZustellung implements Zustellung {
   Future<void> verbunden(StoreApi api, String geraetId) async {
     _api = api;
     _geraet = geraetId;
-    if (!await firebaseBereit()) return;
+    // ohne Firebase-Angaben: FCM geht nicht, der Zustellweg nimmt die eigene Verbindung
+    if (!await firebaseBereit()) return _melden(false);
     final fm = FirebaseMessaging.instance;
     if (!_erlaubnis) {
       _erlaubnis = true;
@@ -91,9 +93,15 @@ class FcmZustellung implements Zustellung {
     }
     // Klassisches Registrierungs-Token: der message-store schickt ueber die
     // HTTP-v1-API an `token` (register()/FID waere ein anderes Verfahren).
-    // ignore: deprecated_member_use
-    final t = await fm.getToken();
-    if (t != null) await _anmelden(t);
+    String? t;
+    try {
+      // ignore: deprecated_member_use
+      t = await fm.getToken();
+    } catch (e) {
+      Protokoll.schreiben('FCM: Token', e);
+    }
+    if (t == null) return _melden(false);
+    await _anmelden(t);
     // ignore: deprecated_member_use
     _neu ??= fm.onTokenRefresh.listen((t) => unawaited(_anmelden(t)));
     _vorn ??= FirebaseMessaging.onMessage.listen((m) => beiNachricht?.call(m.data));
@@ -105,11 +113,20 @@ class FcmZustellung implements Zustellung {
     try {
       await api.json('POST', '/api/push/fcm', {'app': appAngaben.kennung, 'token': token, 'deviceId': _geraet, 'geraet': geraetName()});
       _token = token;
+      await _melden(true);
     } catch (e) {
       // 503: am Server noch kein Schluessel fuer diese App – dann eben ohne FCM
       Protokoll.schreiben('FCM: Token anmelden', e);
+      // Nur eine Antwort des Servers zaehlt (abgelehnt, Fehler); Netz weg oder 502-504
+      // sagen nichts ueber FCM, der Stand bleibt
+      if (e is ApiFehler || e is StoreAbgelehnt) await _melden(false);
     }
   }
+
+  /// Zustellweg (Basis): FCM geht bzw. geht nicht → eigene Verbindung automatisch.
+  /// Netzfehler zaehlen nicht als „FCM kaputt“ (ohne Internet entscheidet der Netz-Teil
+  /// des Zustellwegs).
+  Future<void> _melden(bool ok) => Zustellweg.fcm(ok);
 
   @override
   Future<void> abmelden(StoreApi api) async {

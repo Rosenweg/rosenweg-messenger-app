@@ -248,10 +248,12 @@ class SmsKanal(private val activity: Activity, boten: BinaryMessenger) : MethodC
     }
 
     private fun rechteAnfragen(r: MethodChannel.Result) {
-        val fehlt = listOf(
+        // Google Play (SMS-Richtlinie): SMS-Rechte nur fragen, solange die App Standard-SMS-App ist
+        val sms = if (SmsModus.istStandardSmsApp(ctx)) listOf(
             Manifest.permission.READ_SMS, Manifest.permission.SEND_SMS, Manifest.permission.RECEIVE_SMS,
-            Manifest.permission.RECEIVE_MMS, Manifest.permission.READ_CONTACTS, Manifest.permission.READ_PHONE_STATE,
-        ).filter { !darf(it) }
+            Manifest.permission.RECEIVE_MMS, Manifest.permission.READ_PHONE_STATE,
+        ) else emptyList()
+        val fehlt = (sms + Manifest.permission.READ_CONTACTS).filter { !darf(it) }
         if (fehlt.isEmpty()) {
             r.success(modus())
             return
