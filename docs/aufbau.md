@@ -447,12 +447,13 @@ Person (`userId`), wird sie geleert. Im Web bleibt alles nur im Speicher.
   einfrieren; das Vollbild hält ihn sonst am Leben.
 - Rosenweg Gerät (`android-sip-rosenweg`, `AnlageProvider`): `messenger_konto`
   prüft kein Paket, nur die Signatur-Berechtigung `ch.rosenweg4303.permission.ANLAGE`
-  (bringt das Plugin der Basis mit) – mit Rosenweg-Signatur bekommt
-  `ch.rosenweg4303.messenger` das Konto schon. Nur für `ch.rosenweg4303.messages`
-  eingetragen sind dort noch: Akku-Ausnahme (`AdbSelbst.AKKU_AUSNAHME`),
-  Meldungs-Recht (`Sperre.fremdeRechte`) und „Daten beim Abmelden selbst löschen“
-  (`Katalog.LOESCHT_SELBST`), dazu im Einrichtungsskript der Website „Nicht
-  stören“ und Vollbild. Für den Notfall-Alarm der neuen App dort nachziehen.
+  (bringt das Plugin der Basis mit). Die App läuft unter der applicationId
+  `ch.rosenweg4303.messages` (ersetzt die alte App, namespace bleibt
+  `ch.rosenweg4303.messenger`); damit gelten dort schon Akku-Ausnahme
+  (`AdbSelbst.AKKU_AUSNAHME`), Meldungs-Recht (`Sperre.fremdeRechte`) und
+  „Daten beim Abmelden selbst löschen“ (`Katalog.LOESCHT_SELBST`,
+  `abmeldung/SelbstLoeschen.kt`, Authority `${applicationId}.rosenweg.loeschen`),
+  dazu im Einrichtungsskript der Website „Nicht stören“ und Vollbild.
 - Die Basis gibt keine Geräte-Kennung heraus; die App nimmt eine zufällige
   Kennung (sha256) für `geraet_kennung`.
 - macOS fragt beim ersten Mal nach dem eigenen Schlüsselbund-Eintrag.

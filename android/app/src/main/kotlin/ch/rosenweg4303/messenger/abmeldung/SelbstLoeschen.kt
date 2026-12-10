@@ -17,6 +17,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import ch.rosenweg4303.basis.Zustellweg
+import ch.rosenweg4303.messenger.BuildConfig
 import ch.rosenweg4303.messenger.MessengerDienst
 import ch.rosenweg4303.messenger.meldung.AuftragsSpeicher
 import ch.rosenweg4303.messenger.meldung.ChatMeldungen
@@ -33,7 +34,8 @@ import java.util.concurrent.TimeUnit
  * Abmelden am geteilten Telefon: der Messenger loescht die Daten der Person SELBST, statt dass
  * Rosenweg Geraet clearApplicationUserData ruft. So bleiben die per adb erteilten
  * Notfall-Sonderrechte (Vollbild ueber der Sperre, exakte Wecker, "Nicht stoeren",
- * Akku-Ausnahme) erhalten. Wie in der alten App ch.rosenweg4303.messages (RosenwegAbmeldung.kt).
+ * Akku-Ausnahme) erhalten. Wie in der alten App (RosenwegAbmeldung.kt), die diese App unter
+ * derselben applicationId ch.rosenweg4303.messages ersetzt.
  *
  * Vertrag mit Rosenweg Geraet (android-sip-rosenweg, Katalog.selbstLoeschenLassen):
  *  - Broadcast [AKTION] an dieses Paket, nur mit [ANLAGE] (Signatur-Recht von Rosenweg Geraet).
@@ -52,7 +54,8 @@ import java.util.concurrent.TimeUnit
 object SelbstLoeschen {
     private const val TAG = "RosenwegAbmeldung"
     const val AKTION = "ch.rosenweg4303.ABGEMELDET"
-    const val AUTHORITY = "ch.rosenweg4303.messenger.rosenweg.loeschen"
+    /** ch.rosenweg4303.messages.rosenweg.loeschen: applicationId (die alte App ersetzt), nicht der namespace. */
+    const val AUTHORITY = BuildConfig.APPLICATION_ID + ".rosenweg.loeschen"
     const val ANLAGE = "ch.rosenweg4303.permission.ANLAGE"
     const val METHODE = "gewischt"
     private const val GERAET_PROVIDER = "ch.rosenweg4303.telefon.anlage"

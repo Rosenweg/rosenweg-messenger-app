@@ -23,7 +23,9 @@ class SelbstLoeschenTest {
 
     @Test
     fun vertragWieRosenwegGeraet() {
-        assertEquals("ch.rosenweg4303.messenger.rosenweg.loeschen", SelbstLoeschen.AUTHORITY)
+        // applicationId der App ist ch.rosenweg4303.messages (ersetzt die alte App), namespace bleibt messenger
+        assertEquals("ch.rosenweg4303.messages", ch.rosenweg4303.messenger.BuildConfig.APPLICATION_ID)
+        assertEquals("ch.rosenweg4303.messages.rosenweg.loeschen", SelbstLoeschen.AUTHORITY)
         assertEquals("ch.rosenweg4303.ABGEMELDET", SelbstLoeschen.AKTION)
         assertEquals("gewischt", SelbstLoeschen.METHODE)
         assertEquals("ch.rosenweg4303.permission.ANLAGE", SelbstLoeschen.ANLAGE)
