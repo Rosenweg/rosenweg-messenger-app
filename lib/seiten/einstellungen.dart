@@ -46,6 +46,31 @@ class MessengerEinstellungen extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Alle Schluessel der Datei `einstellungen` (auch AndroidDienst „ohne_internet“
+  /// und SpeicherDauer „speicher_warnung_bis“).
+  static const alleSchluessel = [
+    'toene',
+    'ton_offener_chat',
+    'vibration',
+    'ankuendigung_fenster',
+    'browser_meldungen',
+    'ohne_internet',
+    'speicher_warnung_bis',
+  ];
+
+  /// Abmelden am geteilten Telefon (lib/plattform/selbst_loeschen.dart): Werte der
+  /// Person vergessen, auch im Zwischenspeicher von AppSpeicher, bevor Kotlin die
+  /// Datei loescht - sonst kaemen sie beim naechsten Schreiben zurueck.
+  Future<void> vergessen() async {
+    toene = tonOffenerChat = vibration = ankuendigungFenster = true;
+    browserMeldungen = false;
+    notifyListeners();
+    final s = _speicher ??= await AppSpeicher.app('einstellungen');
+    for (final k in alleSchluessel) {
+      await s.schreiben(k, null);
+    }
+  }
+
   Future<void> setzen(String schluessel, bool wert) async {
     switch (schluessel) {
       case 'toene':

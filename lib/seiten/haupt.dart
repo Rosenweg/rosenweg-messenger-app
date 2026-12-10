@@ -14,6 +14,7 @@ import '../plattform/fcm.dart';
 import '../plattform/meldung_android.dart';
 import '../plattform/meldung_system.dart';
 import '../plattform/notfall_android.dart';
+import '../plattform/selbst_loeschen.dart';
 import '../plattform/speicher_dauer.dart';
 import '../plattform/system_hinweise.dart';
 import '../plattform/tray_zaehler.dart';
@@ -52,6 +53,7 @@ class _HauptState extends State<Haupt> with WidgetsBindingObserver {
   StreamSubscription<SmsEingang>? _smsEingang;
   StreamSubscription<String>? _smsFehler;
   void Function()? _austragen;
+  void Function()? _selbstLoeschen;
   NotfallBruecke? _bruecke;
   MeldungBruecke? _meldungen;
   VerlaufsMelder? _verlauf;
@@ -103,6 +105,18 @@ class _HauptState extends State<Haupt> with WidgetsBindingObserver {
       await MeldungAndroid.abmelden();
       await _d.abmelden();
     });
+    // Abmelden am geteilten Telefon, Kotlin loescht selbst (abmeldung/SelbstLoeschen.kt):
+    // vorher nichts mehr schreiben und alles vergessen, danach neu aufbauen („abgemeldet“)
+    _selbstLoeschen = SelbstLoeschen.anmelden(
+      vorher: () async {
+        await _d.lokalBeenden();
+        await _e.vergessen();
+      },
+      nachher: () async {
+        await _d.lokalBeenden();
+        widget.sitzung.personGewechselt();
+      },
+    );
     if (widget.dienst == null && !attrappe) {
       unawaited(_plattform());
       // „Verstanden“ auf dem Android-Vollbild: Bestaetigung ueber diesen Dienst senden
@@ -181,6 +195,7 @@ class _HauptState extends State<Haupt> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _austragen?.call();
+    _selbstLoeschen?.call();
     _bruecke?.abmelden();
     _meldungen?.abmelden();
     _verlauf?.abmelden();

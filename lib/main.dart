@@ -19,6 +19,7 @@ import 'plattform/meldung_android.dart';
 import 'plattform/meldung_system.dart';
 import 'plattform/notfall_android.dart';
 import 'plattform/notfall_hintergrund.dart';
+import 'plattform/selbst_loeschen.dart';
 import 'plattform/system_hinweise.dart';
 import 'seiten/haupt.dart';
 import 'seiten/vorfuehrung.dart';
@@ -36,6 +37,8 @@ Future<void> main(List<String> args) async {
     await Benachrichtigung.einrichten(appAngaben);
     await fcmEinrichten();
     await desktopEinrichten(args);
+    // Abmelden am geteilten Telefon: Kotlin loescht selbst, die offene App hilft mit
+    SelbstLoeschen.einrichten();
   }
   rosenwegStarten(
     appAngaben,

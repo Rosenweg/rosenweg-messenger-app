@@ -208,6 +208,22 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+        <!-- Abmelden am geteilten Telefon: der Messenger loescht die Daten der Person selbst
+             (Notfall-Sonderrechte bleiben), abmeldung/SelbstLoeschen.kt. Senden und fragen darf
+             nur Rosenweg Geraet (Signatur-Recht ANLAGE); auch bei geschlossener App. -->
+        <receiver
+            android:name=".abmeldung.AbmeldungEmpfang"
+            android:exported="true"
+            android:permission="ch.rosenweg4303.permission.ANLAGE">
+            <intent-filter>
+                <action android:name="ch.rosenweg4303.ABGEMELDET" />
+            </intent-filter>
+        </receiver>
+        <provider
+            android:name=".abmeldung.LoeschBestaetigung"
+            android:authorities="ch.rosenweg4303.messenger.rosenweg.loeschen"
+            android:exported="true"
+            android:permission="ch.rosenweg4303.permission.ANLAGE" />
         <!-- FCM: Kanal fuer Meldungen, die Google selbst zeigt (die App schickt nur Daten) -->
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_channel_id"

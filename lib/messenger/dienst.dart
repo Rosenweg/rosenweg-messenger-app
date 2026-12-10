@@ -1138,6 +1138,21 @@ class MessengerDienst extends ChangeNotifier {
     konto = null;
   }
 
+  /// Abmelden am geteilten Telefon (Kotlin loescht danach alle Dateien): sofort
+  /// zu, ohne Server, alles im Speicher vergessen. Danach schreibt der Dienst
+  /// nichts mehr (auch nicht beim [dispose]).
+  Future<void> lokalBeenden() async {
+    _zu = true;
+    await _anhalten();
+    await zugang.abmelden();
+    await speicher.allesLoeschen();
+    await dm.vergessen();
+    konto = null;
+    notfall = null;
+    ankuendigung = null;
+    _setzen(DienstStand.keinZugang, 'Am Telefon ist niemand angemeldet.');
+  }
+
   var _entsorgt = false;
 
   @override
