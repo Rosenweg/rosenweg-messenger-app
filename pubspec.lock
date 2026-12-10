@@ -978,8 +978,8 @@ packages:
     dependency: "direct main"
     description:
       path: "."
-      ref: "zustellung"
-      resolved-ref: "b8fb9199249237fe6caed2867df4aff42a12c3dc"
+      ref: "24fdd4cb4593ee735293a79f91b9da473ba33b24"
+      resolved-ref: "24fdd4cb4593ee735293a79f91b9da473ba33b24"
       url: "https://github.com/Rosenweg/rosenweg-basis.git"
     source: git
     version: "0.14.0"
