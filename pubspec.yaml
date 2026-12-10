@@ -21,9 +21,8 @@ dependencies:
   rosenweg_basis:
     git:
       url: https://github.com/Rosenweg/rosenweg-basis.git
-      # 0.14.0 (Zustellweg, Rosenweg/rosenweg-basis#92) als Merge-Commit auf main,
-      # bis der Tag v0.14.0 gesetzt ist; dann hier den Tag eintragen.
-      ref: 24fdd4cb4593ee735293a79f91b9da473ba33b24
+      # fester Tag (Zustellweg, Rosenweg/rosenweg-basis#92); neue Basis = neuer Tag
+      ref: v0.14.1
   # Messenger (Stufe 1a): MQTT ueber WSS mit dem Messenger-JWT, REST am
   # message-store und der Website (Zugang), lokaler Speicher im App-Ordner.
   # Gleiche Versionen wie in rosenweg_basis (kein zusaetzliches Paket).
