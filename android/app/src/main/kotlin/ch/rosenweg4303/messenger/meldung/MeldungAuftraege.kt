@@ -15,6 +15,9 @@ import java.security.SecureRandom
  *  - [VERLAUF]: Verlaufsanfrage [anfrage] bestaetigen ([ok]) oder ablehnen; nur wenn der
  *    Schluessel der offenen Anfrage noch [fingerabdruck] hat (das, was die Person gesehen hat)
  *
+ * [konto]: Person (userId), fuer die die Meldung gezeigt wurde. Ausgefuehrt wird nur fuer
+ * dieselbe Person (Abmelden, Personenwechsel am geteilten Telefon: Auftrag verworfen).
+ *
  * [vergeben]: Zeit, zu der eine Engine ihn genommen hat (0 = frei). Zwei Engines (App und
  * Vordergrund-Dienst) nehmen ihn so nie gleichzeitig; meldet sich die Engine nicht innert
  * [AuftragsListe.SPERRE_MS] zurueck, ist er wieder frei.
@@ -30,6 +33,7 @@ data class Auftrag(
     val fingerabdruck: String = "",
     val meldungId: Int = 0,
     val titel: String = "",
+    val konto: String = "",
     val zeit: Long = 0L,
     var vergeben: Long = 0L,
 ) {
@@ -43,6 +47,7 @@ data class Auftrag(
     fun alsMap(): Map<String, Any?> = mapOf(
         "schluessel" to schluessel, "art" to art, "convId" to convId, "text" to text,
         "clientMsgId" to clientMsgId, "anfrage" to anfrage, "ok" to ok, "fingerabdruck" to fingerabdruck,
+        "konto" to konto,
     )
 }
 
@@ -64,9 +69,12 @@ class AuftragsListe(val liste: MutableList<Auftrag> = mutableListOf()) {
         liste.add(a)
     }
 
-    /** Freie (oder verwaiste) Auftraege nehmen; verfallene fallen weg. */
-    fun nehmen(jetzt: Long): List<Auftrag> {
-        liste.removeAll { jetzt - it.zeit > HOECHSTENS_MS }
+    /**
+     * Freie (oder verwaiste) Auftraege fuer [konto] nehmen; verfallene und solche einer anderen
+     * Person (oder ohne Person) fallen weg.
+     */
+    fun nehmen(jetzt: Long, konto: String): List<Auftrag> {
+        liste.removeAll { jetzt - it.zeit > HOECHSTENS_MS || it.konto.isEmpty() || it.konto != konto }
         val frei = liste.filter { it.vergeben == 0L || jetzt - it.vergeben > SPERRE_MS }
         frei.forEach { it.vergeben = jetzt }
         return frei.map { it.copy() }
@@ -115,7 +123,8 @@ object AuftragsSpeicher {
                         schluessel = o.optString("schluessel"), art = o.optString("art"), convId = o.optString("convId"),
                         text = o.optString("text"), clientMsgId = o.optString("clientMsgId"), anfrage = o.optString("anfrage"),
                         ok = o.optBoolean("ok"), fingerabdruck = o.optString("fingerabdruck"), meldungId = o.optInt("meldungId"),
-                        titel = o.optString("titel"), zeit = o.optLong("zeit"), vergeben = o.optLong("vergeben"),
+                        titel = o.optString("titel"), konto = o.optString("konto"), zeit = o.optLong("zeit"),
+                        vergeben = o.optLong("vergeben"),
                     )
                 )
             }
@@ -130,7 +139,7 @@ object AuftragsSpeicher {
             a.put(
                 JSONObject().put("schluessel", x.schluessel).put("art", x.art).put("convId", x.convId).put("text", x.text)
                     .put("clientMsgId", x.clientMsgId).put("anfrage", x.anfrage).put("ok", x.ok)
-                    .put("fingerabdruck", x.fingerabdruck).put("meldungId", x.meldungId).put("titel", x.titel)
+                    .put("fingerabdruck", x.fingerabdruck).put("meldungId", x.meldungId).put("titel", x.titel).put("konto", x.konto)
                     .put("zeit", x.zeit).put("vergeben", x.vergeben)
             )
         }

@@ -60,6 +60,7 @@ object MeldungKanal {
                                 nachricht = call.argument<String>("nachricht") ?: "",
                                 zeit = (call.argument<Any>("zeit") as? Number)?.toLong() ?: 0L,
                                 antworten = call.argument<Boolean>("antworten") ?: false,
+                                konto = call.argument<String>("konto") ?: "",
                             )
                         )
                         r.success(true)
@@ -68,6 +69,7 @@ object MeldungKanal {
                         ChatMeldungen.verlaufsanfrage(
                             app, call.argument<String>("anfrage") ?: "", call.argument<String>("name") ?: "unbekannt",
                             (call.argument<Any>("zeit") as? Number)?.toLong() ?: 0L, call.argument<String>("fingerabdruck") ?: "",
+                            call.argument<String>("konto") ?: "",
                         )
                         r.success(true)
                     }
@@ -91,7 +93,11 @@ object MeldungKanal {
                         synchronized(bereit) { bereit.remove(k) }
                         r.success(true)
                     }
-                    "nehmen" -> r.success(AuftragsSpeicher.mit(app) { it.nehmen(System.currentTimeMillis()) }.map { it.alsMap() })
+                    // nur Auftraege der Person, die in dieser Engine angemeldet ist
+                    "nehmen" -> {
+                        val konto = call.argument<String>("konto") ?: ""
+                        r.success(AuftragsSpeicher.mit(app) { it.nehmen(System.currentTimeMillis(), konto) }.map { it.alsMap() })
+                    }
                     "erledigt" -> {
                         AuftragsSpeicher.mit(app) { it.erledigt(call.argument<String>("schluessel") ?: "") }
                         r.success(true)
@@ -118,6 +124,7 @@ object MeldungKanal {
                     }
                     "abmelden" -> {
                         AuftragsSpeicher.leeren(app)
+                        ChatMeldungen.alleWeg(app)
                         ChatVerknuepfungen.alleEntfernen(app)
                         r.success(true)
                     }

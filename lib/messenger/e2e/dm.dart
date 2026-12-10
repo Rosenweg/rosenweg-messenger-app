@@ -361,6 +361,9 @@ class E2eDm extends ChangeNotifier implements DmVerschluesselung {
     ];
   }
 
+  /// Angemeldete Person (nach [bereit]).
+  String? get eigeneId => _u?.eigeneId;
+
   /// Angemeldet und bereit zum Entscheiden (nach [bereit])?
   bool get kannEntscheiden => _u != null && _sig != null;
 

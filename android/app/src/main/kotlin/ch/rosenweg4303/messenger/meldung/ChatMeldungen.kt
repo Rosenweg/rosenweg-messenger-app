@@ -35,6 +35,8 @@ data class ChatNachricht(
     val zeit: Long,
     /** Direktantwort (nicht in Kanaelen, in denen nur bestimmte Personen schreiben). */
     val antworten: Boolean,
+    /** Person (userId), fuer die die Meldung gilt; leer = keine Knoepfe. */
+    val konto: String = "",
 )
 
 /**
@@ -76,16 +78,24 @@ object ChatMeldungen {
         return PendingIntent.getActivity(c, convId.hashCode(), i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     }
 
+    /**
+     * Knopf einer Chat-Meldung. Chat, Meldung und Person stehen in der Data-URI
+     * (rosenweg://chat/<convId>/<meldungId>/<konto>/<knopf>): "Antworten" ist veraenderlich (fuer
+     * das RemoteInput-Ergebnis), aber eine fremde App mit Zugriff auf die Meldung kann per fillIn
+     * nur Extras setzen, nicht die URI (kein FILL_IN_DATA) – [ChatAktion] liest nur die URI.
+     */
     private fun aktion(c: Context, aktion: String, n: ChatNachricht, veraenderlich: Boolean): PendingIntent {
         val i = Intent(c, ChatAktion::class.java).setAction(aktion)
-            // eigene Data-URI je Chat und Knopf: sonst teilen sich die Meldungen einen PendingIntent
-            .setData(Uri.parse("rosenweg://chat/${Uri.encode(n.convId)}/${aktion.substringAfterLast('.')}"))
-            .putExtra("convId", n.convId)
-            .putExtra("meldungId", n.meldungId)
+            .setData(chatUri(n.convId, n.meldungId, n.konto, aktion))
             .putExtra("titel", n.chat.ifEmpty { n.absender.ifEmpty { n.titel } })
         val f = PendingIntent.FLAG_UPDATE_CURRENT or (if (veraenderlich) PendingIntent.FLAG_MUTABLE else PendingIntent.FLAG_IMMUTABLE)
         return PendingIntent.getBroadcast(c, n.meldungId, i, f)
     }
+
+    fun knopf(aktion: String) = aktion.substringAfterLast('.')
+
+    fun chatUri(convId: String, meldungId: Int, konto: String, aktion: String): Uri =
+        Uri.parse("rosenweg://chat/${Uri.encode(convId)}/$meldungId/${Uri.encode(konto)}/${knopf(aktion)}")
 
     private fun aktive(c: Context, id: Int) = try {
         c.getSystemService(NotificationManager::class.java).activeNotifications.firstOrNull { it.id == id }?.notification
@@ -133,7 +143,8 @@ object ChatMeldungen {
             .setShortcutId(ChatVerknuepfungen.id(n.convId))
             .setLocusId(LocusIdCompat(ChatVerknuepfungen.id(n.convId)))
             .addExtras(Bundle().apply { putStringArrayList(GEZEIGT, gezeigt) })
-        if (n.antworten) {
+        // ohne Person keine Knoepfe (ein Auftrag muss einer Person gehoeren)
+        if (n.antworten && n.konto.isNotEmpty()) {
             val eingabe = RemoteInput.Builder(ANTWORT).setLabel("Antworten").build()
             b.addAction(
                 NotificationCompat.Action.Builder(0, "Antworten", aktion(c, AKTION_ANTWORTEN, n, true))
@@ -143,12 +154,14 @@ object ChatMeldungen {
                     .build()
             )
         }
-        b.addAction(
-            NotificationCompat.Action.Builder(0, "Als gelesen markieren", aktion(c, AKTION_GELESEN, n, false))
-                .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ)
-                .setShowsUserInterface(false)
-                .build()
-        )
+        if (n.konto.isNotEmpty()) {
+            b.addAction(
+                NotificationCompat.Action.Builder(0, "Als gelesen markieren", aktion(c, AKTION_GELESEN, n, false))
+                    .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ)
+                    .setShowsUserInterface(false)
+                    .build()
+            )
+        }
         try {
             NotificationManagerCompat.from(c).notify(n.meldungId, b.build())
         } catch (_: SecurityException) {
@@ -160,7 +173,7 @@ object ChatMeldungen {
      * Nach "Antworten": die eigene Antwort in die Meldung (sonst dreht Android weiter das
      * Rad), leise. Ohne offene Meldung nichts.
      */
-    fun geantwortet(c: Context, meldungId: Int, convId: String, titel: String, text: String) {
+    fun geantwortet(c: Context, meldungId: Int, convId: String, konto: String, titel: String, text: String) {
         val alt = aktive(c, meldungId) ?: return
         val stil = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(alt) ?: return
         stil.addMessage(text, System.currentTimeMillis(), null as Person?)
@@ -170,13 +183,14 @@ object ChatMeldungen {
         val n = ChatNachricht(
             meldungId = meldungId, convId = convId, titel = alt.extras?.getCharSequence(NotificationCompat.EXTRA_TITLE)?.toString() ?: titel,
             absender = "", chat = stil.conversationTitle?.toString() ?: "", text = text, nachricht = "", zeit = 0L, antworten = antworten,
+            konto = konto,
         )
         posten(c, n, stil, gezeigt, leise = true)
     }
 
     /** Neues eigenes Geraet will den Verlauf: Text wie die App (Gerät, Zeit, Schlüssel), zwei Knoepfe. */
-    fun verlaufsanfrage(c: Context, anfrage: String, name: String, zeit: Long, fingerabdruck: String) {
-        if (anfrage.isEmpty()) return
+    fun verlaufsanfrage(c: Context, anfrage: String, name: String, zeit: Long, fingerabdruck: String, konto: String) {
+        if (anfrage.isEmpty() || konto.isEmpty()) return
         kanalAnlegen(c)
         val z = if (zeit > 0) DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(zeit)) else "?"
         val text = "Nur bestätigen, wenn du dich gerade selbst auf einem neuen Gerät angemeldet hast.\n" +
@@ -184,7 +198,7 @@ object ChatMeldungen {
         fun knopf(aktion: String): PendingIntent {
             val art = if (aktion == AKTION_BESTAETIGEN) "confirm" else "deny"
             val i = Intent(c, ChatAktion::class.java).setAction(aktion)
-                .setData(Uri.parse("rosenweg://verlauf/${Uri.encode(anfrage)}/$art"))
+                .setData(Uri.parse("rosenweg://verlauf/${Uri.encode(anfrage)}/${Uri.encode(konto)}/$art"))
                 .putExtra("anfrage", anfrage)
                 .putExtra("fingerabdruck", fingerabdruck)
             return PendingIntent.getBroadcast(c, verlaufId(anfrage), i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
@@ -245,4 +259,15 @@ object ChatMeldungen {
     }
 
     fun weg(c: Context, id: Int) = NotificationManagerCompat.from(c).cancel(id)
+
+    /** Abmelden: alle Meldungen des Kanals (Chats, Verlaufsanfragen, Fehler) weg – samt Knoepfen. */
+    fun alleWeg(c: Context) {
+        try {
+            val nm = c.getSystemService(NotificationManager::class.java)
+            for (s in nm.activeNotifications) {
+                if (s.notification.channelId == KANAL) nm.cancel(s.tag, s.id)
+            }
+        } catch (_: Exception) {
+        }
+    }
 }

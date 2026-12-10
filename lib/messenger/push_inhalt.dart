@@ -27,6 +27,7 @@ class PushMeldung {
     this.zeit,
     this.antworten = false,
     this.anfrage,
+    this.konto,
   });
   final String convId;
   final String titel;
@@ -51,16 +52,21 @@ class PushMeldung {
 
   /// Verlaufsanfrage eines neuen eigenen Geraets (Knoepfe „Bestätigen“/„Ablehnen“).
   final Verlaufsanfrage? anfrage;
+
+  /// Person (userId), fuer die die Meldung gilt: Knoepfe wirken nur fuer sie
+  /// (nach Abmelden oder Personenwechsel verworfen). null = keine Knoepfe.
+  final String? konto;
 }
 
 /// Titel und Text der Meldung zu einer Verlaufsanfrage (wie das Fenster in der App).
-PushMeldung anfrageMeldung(Verlaufsanfrage? a) => PushMeldung(
+PushMeldung anfrageMeldung(Verlaufsanfrage? a, {String? konto}) => PushMeldung(
       convId: '',
       titel: 'Neues Gerät will deinen Verlauf',
       text: a == null
           ? 'Nur bestätigen, wenn du dich gerade selbst angemeldet hast. Zum Prüfen den Messenger öffnen.'
           : 'Gerät: ${a.name} · Schlüssel: ${a.fingerabdruck}',
       anfrage: a,
+      konto: konto,
     );
 
 /// Kennung der Meldung: je Chat eine (neue ersetzt die alte).
@@ -84,7 +90,7 @@ Future<PushMeldung?> meldungAusPush(
     try {
       a = await offeneAnfrage?.call();
     } catch (_) {}
-    return anfrageMeldung(a);
+    return anfrageMeldung(a, konto: eigeneId);
   }
   if (typ != 'nachricht' && typ != 'notfall-erinnerung') return null;
   final convId = '${daten['convId'] ?? ''}';
@@ -100,6 +106,7 @@ Future<PushMeldung?> meldungAusPush(
     notfall: notfall,
     chat: gTitel,
     antworten: g != null && !g.istKanal,
+    konto: eigeneId,
   );
   try {
     final s = await api.verlauf(convId, seit: msgId == null ? null : max(0, msgId - 1), limit: 5);
@@ -140,6 +147,7 @@ Future<PushMeldung?> meldungAusPush(
       zeit: n.zeit,
       // Kanaele: nur bestimmte Personen schreiben – dort kein „Antworten“
       antworten: g != null && !g.istKanal,
+      konto: eigeneId,
     );
   } catch (_) {
     return neutral;

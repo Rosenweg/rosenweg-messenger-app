@@ -25,6 +25,7 @@ class SystemHinweise implements Hinweise {
     this.beiUngelesen,
     this.meldung = meldungZeigen,
     this.notfallNativ,
+    this.konto,
   });
 
   final RosenwegApp app;
@@ -40,6 +41,9 @@ class SystemHinweise implements Hinweise {
 
   /// Android: Alarm in Kotlin (Sirene, Vollbild, Wiederholung) statt Systemmeldung.
   final NotfallNativ? notfallNativ;
+
+  /// Angemeldete Person (Knoepfe der Meldung gelten nur fuer sie).
+  final String? Function()? konto;
 
   static String _kurz(String s, int n) => s.length <= n ? s : '${s.substring(0, n - 1)}…';
 
@@ -59,6 +63,7 @@ class SystemHinweise implements Hinweise {
         zeit: n.zeit,
         // Kanaele: nur bestimmte Personen schreiben – dort kein „Antworten“
         antworten: !g.istKanal,
+        konto: konto?.call(),
       );
 
   @override

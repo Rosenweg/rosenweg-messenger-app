@@ -108,6 +108,7 @@ void main() {
         beiKrise: (a) => krise = a,
         beiUngelesen: (n) => ungelesen = n,
         meldung: (_, m) async => gezeigt.add(m),
+        konto: () => '7',
       );
     });
 
@@ -145,6 +146,7 @@ void main() {
       expect(gezeigt.last.chat, 'Bewohner');
       expect(gezeigt.last.nachricht, 'c3');
       expect(gezeigt.last.antworten, isTrue);
+      expect(gezeigt.last.konto, '7');
       h.krise(true);
       h.ungelesen(3);
       expect(krise, isTrue);

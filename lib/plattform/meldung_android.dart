@@ -39,6 +39,7 @@ class MeldungAuftrag {
     this.anfrage = '',
     this.ok = false,
     this.fingerabdruck = '',
+    this.konto = '',
   });
 
   factory MeldungAuftrag.aus(Map<Object?, Object?> m) => MeldungAuftrag(
@@ -50,6 +51,7 @@ class MeldungAuftrag {
         anfrage: '${m['anfrage'] ?? ''}',
         ok: m['ok'] == true,
         fingerabdruck: '${m['fingerabdruck'] ?? ''}',
+        konto: '${m['konto'] ?? ''}',
       );
 
   static const antworten = 'antworten';
@@ -70,19 +72,27 @@ class MeldungAuftrag {
 
   /// Was die Person in der Meldung gesehen hat; nur dann wird entschieden.
   final String fingerabdruck;
+
+  /// Person, fuer die die Meldung galt; nur fuer sie wird ausgefuehrt.
+  final String konto;
 }
 
-enum AuftragsStand { erledigt, spaeter, fehler }
+/// [verworfen]: gehoert einer anderen Person – still weg (keine Fehlermeldung,
+/// die zeigte der neuen Person Text der alten).
+enum AuftragsStand { erledigt, spaeter, fehler, verworfen }
 
 typedef AuftragsErgebnis = ({AuftragsStand stand, String? text});
 
 const AuftragsErgebnis _erledigt = (stand: AuftragsStand.erledigt, text: null);
 const AuftragsErgebnis _spaeter = (stand: AuftragsStand.spaeter, text: null);
+const AuftragsErgebnis _verworfen = (stand: AuftragsStand.verworfen, text: null);
 AuftragsErgebnis _fehler(String t) => (stand: AuftragsStand.fehler, text: t);
 
 /// Einen Knopf mit dem [MessengerDienst] ausfuehren (verbunden).
 Future<AuftragsErgebnis> auftragAusfuehren(MessengerDienst d, MeldungAuftrag a, {Duration warten = const Duration(seconds: 15)}) async {
   if (d.stand != DienstStand.live) return _spaeter;
+  // nach Abmelden oder Personenwechsel nie unter einer anderen Person ausfuehren
+  if (a.konto.isEmpty || a.konto != d.eigeneId) return _verworfen;
   try {
     switch (a.art) {
       case MeldungAuftrag.antworten:
@@ -151,6 +161,7 @@ class MeldungAndroid {
             'name': a.name,
             'zeit': a.zeit?.millisecondsSinceEpoch ?? 0,
             'fingerabdruck': a.fingerabdruck,
+            'konto': m.konto ?? '',
           }) ??
           false;
     }
@@ -165,6 +176,7 @@ class MeldungAndroid {
           'nachricht': m.nachricht ?? '',
           'zeit': m.zeit?.millisecondsSinceEpoch ?? 0,
           'antworten': m.antworten,
+          'konto': m.konto ?? '',
         }) ??
         false;
   }
@@ -176,9 +188,10 @@ class MeldungAndroid {
   /// Diese Engine fuehrt Knoepfe aus (MessengerDienst laeuft) bzw. nicht mehr.
   static Future<void> bereit(bool ja) => _rufen<bool>(ja ? 'bereit' : 'nichtBereit');
 
-  /// Offene Auftraege nehmen (gehoeren dann dieser Engine, bis erledigt/zurueck).
-  static Future<List<MeldungAuftrag>> nehmen() async => [
-        for (final m in await _rufen<List<Object?>>('nehmen') ?? const <Object?>[])
+  /// Offene Auftraege von [konto] nehmen (gehoeren dann dieser Engine, bis
+  /// erledigt/zurueck); die anderer Personen verwirft Kotlin.
+  static Future<List<MeldungAuftrag>> nehmen(String konto) async => [
+        for (final m in await _rufen<List<Object?>>('nehmen', {'konto': konto}) ?? const <Object?>[])
           if (m is Map) MeldungAuftrag.aus(m),
       ];
 
@@ -210,11 +223,12 @@ class MeldungAndroid {
 
 /// Offene Auftraege mit [d] abarbeiten (verbunden).
 Future<void> auftraegeAbarbeiten(MessengerDienst d) async {
-  if (d.stand != DienstStand.live) return;
-  for (final a in await MeldungAndroid.nehmen()) {
+  final ich = d.eigeneId;
+  if (d.stand != DienstStand.live || ich == null) return;
+  for (final a in await MeldungAndroid.nehmen(ich)) {
     final r = await auftragAusfuehren(d, a);
     switch (r.stand) {
-      case AuftragsStand.erledigt:
+      case AuftragsStand.erledigt || AuftragsStand.verworfen:
         await MeldungAndroid.erledigt(a.schluessel);
       case AuftragsStand.spaeter:
         await MeldungAndroid.zurueck(a.schluessel);
@@ -335,7 +349,7 @@ class VerlaufsMelder {
     if (vordergrund()) return;
     for (final a in e2e.anfragen) {
       if (_gezeigt.add(a.id)) {
-        unawaited(zeigen(anfrageMeldung(a)).catchError((Object e) => Protokoll.schreiben('Meldung: Verlaufsanfrage', e)));
+        unawaited(zeigen(anfrageMeldung(a, konto: e2e.eigeneId)).catchError((Object e) => Protokoll.schreiben('Meldung: Verlaufsanfrage', e)));
       }
     }
   }

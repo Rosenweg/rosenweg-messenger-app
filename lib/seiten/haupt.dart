@@ -75,6 +75,7 @@ class _HauptState extends State<Haupt> with WidgetsBindingObserver {
         beiKrise: (a) => unawaited(AndroidDienst.krise(a)),
         beiUngelesen: (n) => unawaited(trayUngelesen(app.name, n)),
         notfallNativ: android ? nativ : null,
+        konto: () => _d.eigeneId,
       ),
       zustellung: [
         FcmZustellung(beiNachricht: (_) {

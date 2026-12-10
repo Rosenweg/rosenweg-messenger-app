@@ -9,6 +9,7 @@ import 'package:rosenweg_basis/rosenweg_basis.dart';
 import 'app.dart';
 import 'attrappe.dart';
 import 'messenger/aufbau.dart';
+import 'messenger/dienst.dart';
 import 'messenger/e2e/dm.dart';
 import 'messenger/erweiterungen.dart';
 import 'plattform/android_dienst.dart';
@@ -65,7 +66,8 @@ Future<void> messengerHintergrund() async {
     final geteilt = await kanal.invokeMethod<bool>('geteilt') ?? false;
     await Benachrichtigung.einrichten(appAngaben);
     const nativ = NotfallAndroid();
-    final d = MessengerTeile(appAngaben, geteilt: geteilt, unterordner: 'messenger-dienst').dienst(
+    late final MessengerDienst d;
+    d = MessengerTeile(appAngaben, geteilt: geteilt, unterordner: 'messenger-dienst').dienst(
       kennungVorsilbe: 'svc',
       hinweise: SystemHinweise(
         app: appAngaben,
@@ -75,6 +77,7 @@ Future<void> messengerHintergrund() async {
         beiKrise: (a) => unawaited(Zustellweg.krise(a)),
         // Notfall aus MQTT: Alarm in Kotlin, auch wenn die App zu ist (Kotlin fasst FCM und MQTT zusammen)
         notfallNativ: nativ,
+        konto: () => d.eigeneId,
       ),
       notfallSelbstWiederholen: false,
       notfallBekannt: nativ.istBekannt,

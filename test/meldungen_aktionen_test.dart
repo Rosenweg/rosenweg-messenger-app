@@ -77,7 +77,7 @@ void main() {
   group('Knopf ausfuehren', () {
     test('Antworten: sendet mit fester clientMsgId genau einmal und meldet den Chat gelesen', () async {
       final d = await starten();
-      const a = MeldungAuftrag(schluessel: 's1', art: MeldungAuftrag.antworten, convId: 'bewohner', text: ' Bin dabei ', clientMsgId: 'c_1700000000000_abcdef');
+      const a = MeldungAuftrag(schluessel: 's1', art: MeldungAuftrag.antworten, convId: 'bewohner', text: ' Bin dabei ', clientMsgId: 'c_1700000000000_abcdef', konto: '7');
       expect((await auftragAusfuehren(d, a)).stand, AuftragsStand.erledigt);
       // nochmals (z. B. Engine abgestuerzt, bevor „erledigt“ ankam): keine zweite Nachricht
       expect((await auftragAusfuehren(d, a)).stand, AuftragsStand.erledigt);
@@ -92,7 +92,7 @@ void main() {
     test('Als gelesen markieren: Lesebestaetigungen, Zaehler 0, Stand fuer andere Geraete', () async {
       final d = await starten();
       expect(d.speicher.gespraech('grp-velokeller')!.ungelesen, 1);
-      const a = MeldungAuftrag(schluessel: 's2', art: MeldungAuftrag.gelesen, convId: 'grp-velokeller');
+      const a = MeldungAuftrag(schluessel: 's2', art: MeldungAuftrag.gelesen, convId: 'grp-velokeller', konto: '7');
       expect((await auftragAusfuehren(d, a)).stand, AuftragsStand.erledigt);
       expect(d.speicher.gespraech('grp-velokeller')!.ungelesen, 0);
       final q = broker.gesendet.where((s) => s.topic == 'receipt/grp-velokeller/7').map((s) => jsonDecode(s.text) as Map).toList();
@@ -102,14 +102,25 @@ void main() {
 
     test('ohne Verbindung: spaeter; Kanal ohne Schreibrecht: Fehler mit Grund', () async {
       final ohne = await starten(verbinden: false);
-      const a = MeldungAuftrag(schluessel: 's3', art: MeldungAuftrag.antworten, convId: 'bewohner', text: 'x');
+      const a = MeldungAuftrag(schluessel: 's3', art: MeldungAuftrag.antworten, convId: 'bewohner', text: 'x', konto: '7');
       expect((await auftragAusfuehren(ohne, a)).stand, AuftragsStand.spaeter);
       ohne.dispose();
       final d = await starten();
-      const k = MeldungAuftrag(schluessel: 's4', art: MeldungAuftrag.antworten, convId: 'allgemein', text: 'x');
+      const k = MeldungAuftrag(schluessel: 's4', art: MeldungAuftrag.antworten, convId: 'allgemein', text: 'x', konto: '7');
       final r = await auftragAusfuehren(d, k);
       expect(r.stand, AuftragsStand.fehler);
       expect(r.text, contains('bestimmte Personen'));
+    });
+
+    test('Auftrag einer anderen (oder keiner) Person: verworfen, nichts gesendet', () async {
+      final d = await starten();
+      final vorher = broker.gesendet.length;
+      for (final konto in ['8', '']) {
+        final a = MeldungAuftrag(schluessel: 'x$konto', art: MeldungAuftrag.antworten, convId: 'bewohner', text: 'Fremd', konto: konto);
+        expect((await auftragAusfuehren(d, a)).stand, AuftragsStand.verworfen);
+      }
+      expect(broker.gesendet.length, vorher);
+      expect(d.nachrichten('bewohner').any((n) => n.text == 'Fremd'), isFalse);
     });
 
     test('Verlaufsanfrage: Entscheid mit Besitzbeweis nur bei passendem Schluessel', () async {
@@ -119,18 +130,18 @@ void main() {
           {'id': 5, 'deviceId': 'dev_neu', 'pubkey': neu.oeffentlichB64, 'label': 'Pixel 9', 'createdAt': DateTime.now().toIso8601String()};
       // Schluessel geaendert seit der Meldung: nichts entscheiden
       server.anfragen.add(anfrage());
-      final falsch = await auftragAusfuehren(d, const MeldungAuftrag(schluessel: 'v0', art: MeldungAuftrag.verlauf, anfrage: '5', ok: true, fingerabdruck: 'AAAA'));
+      final falsch = await auftragAusfuehren(d, const MeldungAuftrag(schluessel: 'v0', art: MeldungAuftrag.verlauf, anfrage: '5', ok: true, fingerabdruck: 'AAAA', konto: '7'));
       expect(falsch.stand, AuftragsStand.fehler);
       expect(server.entscheide, isEmpty);
       // passt: bestaetigt, signiert
       server.anfragen.add(anfrage());
       final ok = await auftragAusfuehren(
-          d, MeldungAuftrag(schluessel: 'v1', art: MeldungAuftrag.verlauf, anfrage: '5', ok: true, fingerabdruck: fingerabdruck(neu.oeffentlichB64)));
+          d, MeldungAuftrag(schluessel: 'v1', art: MeldungAuftrag.verlauf, anfrage: '5', ok: true, fingerabdruck: fingerabdruck(neu.oeffentlichB64), konto: '7'));
       expect(ok.stand, AuftragsStand.erledigt);
       expect(server.entscheide.single['decision'], 'confirm');
       expect(unb64(server.entscheide.single['signature'] as String).length, 64);
       // nicht mehr offen
-      final weg = await auftragAusfuehren(d, const MeldungAuftrag(schluessel: 'v2', art: MeldungAuftrag.verlauf, anfrage: '5', ok: false));
+      final weg = await auftragAusfuehren(d, const MeldungAuftrag(schluessel: 'v2', art: MeldungAuftrag.verlauf, anfrage: '5', ok: false, konto: '7'));
       expect(weg.stand, AuftragsStand.fehler);
       expect(weg.text, contains('nicht mehr offen'));
     });
@@ -170,6 +181,7 @@ void main() {
           nachricht: 'c_1',
           zeit: DateTime.fromMillisecondsSinceEpoch(1700000000000),
           antworten: true,
+          konto: '7',
         ),
       );
       final c = rufe.single;
@@ -184,6 +196,7 @@ void main() {
         'nachricht': 'c_1',
         'zeit': 1700000000000,
         'antworten': true,
+        'konto': '7',
       });
       expect(Benachrichtigung.attrappe, isEmpty);
       await meldungWeg('bewohner');
@@ -194,9 +207,9 @@ void main() {
     test('Verlaufsanfrage: Anfrage-ID, Gerät, Zeit und Fingerabdruck fuer die Knoepfe', () async {
       final neu = P256Paar.neu();
       final a = Verlaufsanfrage(id: '5', deviceId: 'dev_neu', pubkey: neu.oeffentlichB64, label: 'Pixel 9', zeit: DateTime.fromMillisecondsSinceEpoch(1700000000000));
-      await meldungZeigen(appAngaben, anfrageMeldung(a));
+      await meldungZeigen(appAngaben, anfrageMeldung(a, konto: '7'));
       expect(rufe.single.method, 'anfrage');
-      expect(rufe.single.arguments, {'anfrage': '5', 'name': 'Pixel 9', 'zeit': 1700000000000, 'fingerabdruck': a.fingerabdruck});
+      expect(rufe.single.arguments, {'anfrage': '5', 'name': 'Pixel 9', 'zeit': 1700000000000, 'fingerabdruck': a.fingerabdruck, 'konto': '7'});
     });
 
     test('Bruecke: Kotlin bittet, die Engine nimmt, fuehrt aus und meldet erledigt', () async {
@@ -204,12 +217,19 @@ void main() {
       final b = MeldungBruecke(d)..anmelden();
       expect(rufe.map((c) => c.method), contains('bereit'));
       auftraege = [
-        {'schluessel': 'k1', 'art': 'antworten', 'convId': 'bewohner', 'text': 'Komme gleich', 'clientMsgId': 'c_1700000000001_zzzzzz'},
-        {'schluessel': 'k2', 'art': 'antworten', 'convId': 'allgemein', 'text': 'Darf ich nicht'},
+        {'schluessel': 'k1', 'art': 'antworten', 'convId': 'bewohner', 'text': 'Komme gleich', 'clientMsgId': 'c_1700000000001_zzzzzz', 'konto': '7'},
+        {'schluessel': 'k2', 'art': 'antworten', 'convId': 'allgemein', 'text': 'Darf ich nicht', 'konto': '7'},
+        // andere Person: still weg, keine Fehlermeldung mit ihrem Text
+        {'schluessel': 'k3', 'art': 'antworten', 'convId': 'bewohner', 'text': 'Geheim', 'konto': '8'},
       ];
       await b.behandeln(const MethodCall('auftraege'));
       await warten(100);
-      expect(rufe.where((c) => c.method == 'erledigt').single.arguments, {'schluessel': 'k1'});
+      // nur Auftraege der angemeldeten Person verlangt
+      expect(rufe.where((c) => c.method == 'nehmen').last.arguments, {'konto': '7'});
+      expect(rufe.where((c) => c.method == 'erledigt').map((c) => c.arguments), [
+        {'schluessel': 'k1'},
+        {'schluessel': 'k3'},
+      ]);
       final f = rufe.where((c) => c.method == 'fehlgeschlagen').single.arguments as Map;
       expect(f['schluessel'], 'k2');
       expect(d.nachrichten('bewohner').any((n) => n.clientMsgId == 'c_1700000000001_zzzzzz'), isTrue);
@@ -259,6 +279,7 @@ void main() {
       expect(g.chat, 'Bewohner');
       expect(g.nachricht, 'c4');
       expect(g.antworten, isTrue);
+      expect(g.konto, '7');
       final k = await meldungAusPush({'typ': 'nachricht', 'convId': 'allgemein', 'msgId': '5'}, api: s, speicher: speicher, entschluesseln: (_, _) async => null, eigeneId: '7');
       expect(k!.antworten, isFalse);
     });
@@ -269,6 +290,7 @@ void main() {
       final m = await meldungAusPush({'typ': 'verlaufsanfrage'},
           api: _Store(const []), speicher: speicher, entschluesseln: (_, _) async => null, eigeneId: '7', offeneAnfrage: () async => a);
       expect(m!.anfrage, same(a));
+      expect(m.konto, '7');
       expect(m.text, contains(a.fingerabdruck));
       final ohne = await meldungAusPush({'typ': 'verlaufsanfrage'},
           api: _Store(const []), speicher: speicher, entschluesseln: (_, _) async => null, eigeneId: '7', offeneAnfrage: () async => throw StateError('offline'));

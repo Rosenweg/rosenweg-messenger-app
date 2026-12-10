@@ -176,6 +176,14 @@ NotificationHelper, MessengerVerbindung) und die SMS-Seite (`SmsMeldungen.kt`):
   Client-ID `akt_…`, Ablage der App, höchstens 90 s). Ohne Verbindung bleibt
   der Auftrag liegen, bis eine Engine verbunden ist; geht er nicht (z. B. kein
   Schreibrecht), zeigt Kotlin „Antwort nicht gesendet“ mit Grund.
+- **Sicherheit:** Chat, Meldung und Person eines Knopfs stehen nur in der
+  Data-URI des PendingIntents (`rosenweg://chat/<convId>/<meldungId>/<konto>/<knopf>`,
+  Verlauf `rosenweg://verlauf/<id>/<konto>/confirm|deny`); „Antworten“ ist
+  veränderlich nur für das RemoteInput-Ergebnis, fillIn kann die URI nicht
+  ändern. Jeder Auftrag gehört der Person, für die die Meldung galt: Kotlin gibt
+  nur Aufträge der angemeldeten Person heraus (`nehmen(konto)`), Dart prüft
+  nochmals; fremde werden still verworfen. Abmelden entfernt Warteschlange,
+  alle Meldungen des Kanals und die Verknüpfungen.
 - **FCM auf Android:** firebase_messaging bekommt keinen Hintergrund-Handler
   mehr. `NotfallFcm.kt` nimmt jede Datennachricht direkt an und gibt Chats und
   Verlaufsanfragen an `MeldungKanal.push`: läuft eine Engine mit Dienst, macht
