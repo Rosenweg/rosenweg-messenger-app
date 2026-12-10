@@ -47,18 +47,32 @@ class SystemHinweise implements Hinweise {
 
   String _titel(Gespraech g, String absender) => g.istDm || g.titel == null ? absender : '$absender · ${g.titel}';
 
+  /// Meldung zu einer Nachricht; mit Absender, Chat und Kennung fuer die
+  /// Meldung im Nachrichtenstil (Android, Knoepfe „Antworten“/„gelesen“).
+  PushMeldung _nachricht(Gespraech g, Nachricht n, String absender) => PushMeldung(
+        convId: g.id,
+        titel: _kurz(_titel(g, absender), 80),
+        text: _kurz(n.vorschau, 140),
+        absender: absender,
+        chat: g.istDm ? null : g.titel,
+        nachricht: n.clientMsgId,
+        zeit: n.zeit,
+        // Kanaele: nur bestimmte Personen schreiben – dort kein „Antworten“
+        antworten: !g.istKanal,
+      );
+
   @override
   void neueNachricht(Gespraech g, Nachricht n, String absender, {required bool imOffenenChat}) {
     innen.neueNachricht(g, n, absender, imOffenenChat: imOffenenChat);
     if (vordergrund() || g.istKanal) return; // Kanaele: ankuendigung()
-    _zeigen(PushMeldung(convId: g.id, titel: _kurz(_titel(g, absender), 80), text: _kurz(n.vorschau, 140)));
+    _zeigen(_nachricht(g, n, absender));
   }
 
   @override
   void ankuendigung(Gespraech g, Nachricht n, String absender) {
     innen.ankuendigung(g, n, absender);
     if (vordergrund()) return;
-    _zeigen(PushMeldung(convId: g.id, titel: _kurz(_titel(g, absender), 80), text: _kurz(n.vorschau, 140)));
+    _zeigen(_nachricht(g, n, absender));
   }
 
   @override

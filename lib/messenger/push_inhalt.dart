@@ -8,19 +8,60 @@ library;
 
 import 'dart:math';
 
+import 'e2e/dm.dart' show Verlaufsanfrage;
 import 'e2e/krypto.dart' show medienAusKlartext;
 import 'protokoll.dart';
 import 'speicher.dart';
 import 'store_api.dart';
 
 class PushMeldung {
-  const PushMeldung({required this.convId, required this.titel, required this.text, this.notfall = false, this.entwarnung = false});
+  const PushMeldung({
+    required this.convId,
+    required this.titel,
+    required this.text,
+    this.notfall = false,
+    this.entwarnung = false,
+    this.absender = '',
+    this.chat,
+    this.nachricht,
+    this.zeit,
+    this.antworten = false,
+    this.anfrage,
+  });
   final String convId;
   final String titel;
   final String text;
   final bool notfall;
   final bool entwarnung;
+
+  // Fuer die Meldung im Nachrichtenstil (Android, lib/plattform/meldung_android.dart):
+
+  /// Wer schrieb ('' = unbekannt, neutrale Meldung).
+  final String absender;
+
+  /// Name der Gruppe bzw. des Kanals; null = Direktnachricht.
+  final String? chat;
+
+  /// clientMsgId: dieselbe Nachricht aus FCM und MQTT nur einmal.
+  final String? nachricht;
+  final DateTime? zeit;
+
+  /// Knopf „Antworten“ (nicht in Kanaelen, in denen nur bestimmte Personen schreiben).
+  final bool antworten;
+
+  /// Verlaufsanfrage eines neuen eigenen Geraets (Knoepfe „Bestätigen“/„Ablehnen“).
+  final Verlaufsanfrage? anfrage;
 }
+
+/// Titel und Text der Meldung zu einer Verlaufsanfrage (wie das Fenster in der App).
+PushMeldung anfrageMeldung(Verlaufsanfrage? a) => PushMeldung(
+      convId: '',
+      titel: 'Neues Gerät will deinen Verlauf',
+      text: a == null
+          ? 'Nur bestätigen, wenn du dich gerade selbst angemeldet hast. Zum Prüfen den Messenger öffnen.'
+          : 'Gerät: ${a.name} · Schlüssel: ${a.fingerabdruck}',
+      anfrage: a,
+    );
 
 /// Kennung der Meldung: je Chat eine (neue ersetzt die alte).
 int meldungsId(String convId) => convId.isEmpty ? 1 : (convId.hashCode & 0x3fffffff) | 2;
@@ -34,14 +75,16 @@ Future<PushMeldung?> meldungAusPush(
   required NachrichtenSpeicher speicher,
   required Future<String?> Function(Gespraech g, Nachricht n) entschluesseln,
   required String? eigeneId,
+  Future<Verlaufsanfrage?> Function()? offeneAnfrage,
 }) async {
   final typ = '${daten['typ'] ?? ''}';
   if (typ == 'verlaufsanfrage') {
-    return const PushMeldung(
-      convId: '',
-      titel: 'Neues Gerät will deinen Verlauf',
-      text: 'Nur bestätigen, wenn du dich gerade selbst angemeldet hast. Zum Prüfen den Messenger öffnen.',
-    );
+    // FCM bringt keine Kennung: die neueste offene Anfrage holen (fuer die Knoepfe)
+    Verlaufsanfrage? a;
+    try {
+      a = await offeneAnfrage?.call();
+    } catch (_) {}
+    return anfrageMeldung(a);
   }
   if (typ != 'nachricht' && typ != 'notfall-erinnerung') return null;
   final convId = '${daten['convId'] ?? ''}';
@@ -55,6 +98,8 @@ Future<PushMeldung?> meldungAusPush(
     titel: notfall ? '🚨 NOTFALL' : (gTitel ?? 'Rosenweg Messenger'),
     text: notfall ? 'Notfall – bitte den Messenger öffnen und bestätigen.' : 'Neue Nachricht',
     notfall: notfall,
+    chat: gTitel,
+    antworten: g != null && !g.istKanal,
   );
   try {
     final s = await api.verlauf(convId, seit: msgId == null ? null : max(0, msgId - 1), limit: 5);
@@ -84,7 +129,18 @@ Future<PushMeldung?> meldungAusPush(
       return PushMeldung(convId: convId, titel: 'Entwarnung · $p', text: _kurz(text ?? 'Entwarnung', 140), entwarnung: true);
     }
     final titel = notfall ? '🚨 NOTFALL · $p' : (gTitel == null ? p : '$p · $gTitel');
-    return PushMeldung(convId: convId, titel: _kurz(titel, 80), text: _kurz(text ?? 'Neue Nachricht', 140), notfall: notfall || n.alarmiert);
+    return PushMeldung(
+      convId: convId,
+      titel: _kurz(titel, 80),
+      text: _kurz(text ?? 'Neue Nachricht', 140),
+      notfall: notfall || n.alarmiert,
+      absender: p,
+      chat: gTitel,
+      nachricht: n.clientMsgId,
+      zeit: n.zeit,
+      // Kanaele: nur bestimmte Personen schreiben – dort kein „Antworten“
+      antworten: g != null && !g.istKanal,
+    );
   } catch (_) {
     return neutral;
   }

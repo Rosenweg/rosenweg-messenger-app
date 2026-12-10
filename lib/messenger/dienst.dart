@@ -723,6 +723,31 @@ class MessengerDienst extends ChangeNotifier {
     });
   }
 
+  /// „Als gelesen markieren“ (Meldung): alle fremden Nachrichten des Chats
+  /// gelesen melden, Zaehler auf 0, Stand fuer die anderen Geraete. Auch ohne
+  /// offenen Chat. Notfaelle bleiben offen (die bestaetigt nur „Verstanden“).
+  /// false = nicht verbunden (spaeter nochmals).
+  Future<bool> gelesenMarkieren(String convId) async {
+    final g = speicher.gespraech(convId);
+    if (g == null) return true;
+    if (!transport.verbunden) return false;
+    for (final n in await speicher.nachrichten(convId)) {
+      if (!n.alarmiert) _melden(g, n, gelesen: true);
+    }
+    if (g.ungelesen != 0) {
+      g.ungelesen = 0;
+      speicher.gespraechGeaendert();
+      _ungelesenMelden();
+      notifyListeners();
+    }
+    try {
+      await api.gelesen(convId);
+    } catch (e) {
+      Protokoll.schreiben('Messenger: gelesen', e);
+    }
+    return true;
+  }
+
   int get ungelesenGesamt => speicher.gespraeche.fold(0, (s, g) => s + g.ungelesen);
   void _ungelesenMelden() => hinweise.ungelesen(ungelesenGesamt);
 
@@ -825,18 +850,23 @@ class MessengerDienst extends ChangeNotifier {
     );
   }
 
-  /// Text senden (ohne Verbindung: in den Ausgang).
-  Future<Nachricht> senden(String convId, String text, {Antwort? antwort, String? prioritaet, bool entwarnung = false}) async {
+  /// Text senden (ohne Verbindung: in den Ausgang). [clientMsgId] fest
+  /// (Antwort aus der Meldung): schon gesendet = nicht nochmals.
+  Future<Nachricht> senden(String convId, String text, {Antwort? antwort, String? prioritaet, bool entwarnung = false, String? clientMsgId}) async {
     final g = speicher.gespraech(convId);
     final ich = eigeneId;
     final t = text.trim();
     if (g == null || ich == null || t.isEmpty) throw StateError('Senden nicht möglich');
     if (!g.kannSchreiben(istAdmin: istAdmin)) throw StateError('Hier dürfen nur bestimmte Personen schreiben.');
+    if (clientMsgId != null) {
+      final schon = await speicher.finden(convId, clientMsgId);
+      if (schon != null) return schon;
+    }
     final n = Nachricht(
       convId: convId,
       art: g.art,
       senderId: ich,
-      clientMsgId: neueClientMsgId(),
+      clientMsgId: clientMsgId ?? neueClientMsgId(),
       zeit: DateTime.now(),
       text: t,
       antwort: antwort == null ? null : Antwort(clientMsgId: antwort.clientMsgId, senderId: antwort.senderId, vorschau: _kurz(antwort.vorschau, 120)),

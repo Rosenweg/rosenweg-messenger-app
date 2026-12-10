@@ -11,6 +11,7 @@ import '../messenger/erweiterungen.dart';
 import '../messenger/protokoll.dart';
 import '../plattform/android_dienst.dart';
 import '../plattform/notfall_android.dart';
+import '../plattform/toene.dart';
 
 /// Einstellungen der App (im [AppSpeicher], nicht geheim).
 class MessengerEinstellungen extends ChangeNotifier {
@@ -18,6 +19,9 @@ class MessengerEinstellungen extends ChangeNotifier {
 
   AppSpeicher? _speicher;
   bool toene = true;
+
+  /// Leiser Ton bei neuen Nachrichten im offenen Chat.
+  bool tonOffenerChat = true;
   bool vibration = true;
 
   /// Ankuendigungen als Fenster (wie die PWA); aus = nur in der Liste.
@@ -26,6 +30,7 @@ class MessengerEinstellungen extends ChangeNotifier {
   Future<void> laden() async {
     final s = _speicher ??= await AppSpeicher.app('einstellungen');
     toene = await s.lesen('toene') != false;
+    tonOffenerChat = await s.lesen('ton_offener_chat') != false;
     vibration = await s.lesen('vibration') != false;
     ankuendigungFenster = await s.lesen('ankuendigung_fenster') != false;
     notifyListeners();
@@ -35,6 +40,8 @@ class MessengerEinstellungen extends ChangeNotifier {
     switch (schluessel) {
       case 'toene':
         toene = wert;
+      case 'ton_offener_chat':
+        tonOffenerChat = wert;
       case 'vibration':
         vibration = wert;
       case 'ankuendigung_fenster':
@@ -45,16 +52,15 @@ class MessengerEinstellungen extends ChangeNotifier {
   }
 }
 
-/// Hinweise in der offenen App: Ton und Vibration nach den Einstellungen.
-/// Notfall klingt und vibriert immer. Systemmeldungen ausserhalb der App:
-/// SystemHinweise (lib/plattform).
+/// Hinweise in der offenen App: eigene Toene (wie die PWA, lib/plattform/
+/// toene.dart) und Vibration nach den Einstellungen. Notfall und Entwarnung
+/// klingen immer. Systemmeldungen ausserhalb der App: SystemHinweise (lib/plattform).
 class AppHinweise implements Hinweise {
-  AppHinweise(this.e);
+  AppHinweise(this.e, {bool? sireneNativ}) : sireneNativ = sireneNativ ?? NotfallAndroid.moeglich;
   final MessengerEinstellungen e;
 
-  void _ton() {
-    if (e.toene) unawaited(SystemSound.play(SystemSoundType.click));
-  }
+  /// Android: die Sirene kommt aus Kotlin (auch in der offenen App) – kein zweiter Alarm.
+  final bool sireneNativ;
 
   void _vibrieren() {
     if (e.vibration) unawaited(HapticFeedback.mediumImpact());
@@ -62,33 +68,38 @@ class AppHinweise implements Hinweise {
 
   @override
   void neueNachricht(Gespraech g, Nachricht n, String absender, {required bool imOffenenChat}) {
-    if (imOffenenChat || g.istKanal) return; // Kanaele: eigenes Fenster
-    _ton();
+    if (g.istKanal) return; // Kanaele: eigenes Fenster
+    if (imOffenenChat) {
+      if (e.tonOffenerChat) unawaited(Toene.spielen(Ton.leise));
+      return;
+    }
+    if (e.toene) unawaited(Toene.spielen(Ton.neu));
     _vibrieren();
   }
 
   @override
   void ankuendigung(Gespraech g, Nachricht n, String absender) {
-    _ton();
+    if (e.toene) unawaited(Toene.spielen(Ton.neu));
     _vibrieren();
   }
 
   @override
-  void notfallBestaetigt(String convId) {}
+  void notfallBestaetigt(String convId) {
+    if (e.toene) unawaited(Toene.spielen(Ton.ok));
+  }
 
   @override
   void notfall(Gespraech g, Nachricht n, String absender) {
     // immer, unabhaengig von den Einstellungen
+    if (!sireneNativ) unawaited(Toene.spielen(Ton.alarm));
     for (var i = 0; i < 4; i++) {
-      Timer(Duration(milliseconds: 450 * i), () {
-        unawaited(SystemSound.play(SystemSoundType.click));
-        unawaited(HapticFeedback.heavyImpact());
-      });
+      Timer(Duration(milliseconds: 450 * i), () => unawaited(HapticFeedback.heavyImpact()));
     }
   }
 
+  // sanft und klar anders als der Alarm; immer, wer den Alarm hoerte, soll auch das hoeren
   @override
-  void entwarnung() => _ton();
+  void entwarnung() => unawaited(Toene.spielen(Ton.ok));
 
   @override
   void krise(bool aktiv) {}
@@ -104,13 +115,21 @@ List<Widget> messengerEinstellungen(MessengerEinstellungen e, MessengerDienst d)
         builder: (_, _) => EinstellungsAbschnitt(
           titel: 'Töne und Hinweise',
           symbol: Icons.notifications_active_outlined,
-          erklaerung: 'Gilt, solange der Messenger offen ist. Ein Notfall klingt und vibriert immer.',
+          erklaerung: 'Gilt, solange der Messenger offen ist. Ein Notfall und die Entwarnung klingen immer.',
           zeilen: [
             EinstellungsSchalter(
+              key: const Key('toene'),
               titel: 'Töne',
-              untertitel: 'Bei neuen Nachrichten in anderen Chats.',
+              untertitel: 'Bei neuen Nachrichten in anderen Chats, Ankündigungen und nach „Verstanden“.',
               wert: e.toene,
               onChanged: (v) => e.setzen('toene', v),
+            ),
+            EinstellungsSchalter(
+              key: const Key('ton-offener-chat'),
+              titel: 'Ton im offenen Chat',
+              untertitel: 'Leiser, kurzer Ton bei neuen Nachrichten im Chat, den du gerade liest.',
+              wert: e.tonOffenerChat,
+              onChanged: (v) => e.setzen('ton_offener_chat', v),
             ),
             EinstellungsSchalter(
               titel: 'Vibration',

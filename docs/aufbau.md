@@ -31,11 +31,12 @@ lib/messenger/dienst.dart      MessengerDienst: verbindet alles, ChangeNotifier 
 lib/messenger/aufbau.dart      setzt den Dienst für eine RosenwegSitzung zusammen
 lib/messenger/attrappe.dart    Server/Broker/Store-Attrappe für Tests und Vorführung
 lib/messenger/push_inhalt.dart FCM-Datennachricht → Meldung (Nachricht holen, DM entschlüsseln)
-lib/plattform/                 Systemmeldungen, FCM, Android-Dienst, Notfall-Alarm (Kanal), Infobereich, Start beim Anmelden
+lib/plattform/                 Systemmeldungen (Android mit Knöpfen), FCM, Android-Dienst, Notfall-Alarm (Kanal), eigene Töne, Infobereich, Start beim Anmelden
 lib/seiten/                    Oberfläche (Chats, Gespräch, Meldungen, Einstellungen)
 lib/sms/                       SMS/MMS (Stufe 2): Modell, Kanal zu Android, SmsDienst
 android/.../messenger/sms/     SMS/MMS in Kotlin: Modus, Lesen, Senden, Empfang, Meldungen, geplant
 android/.../messenger/notfall/ Notfall-Alarm in Kotlin: Sirene, Vollbild, Wiederholung, FCM direkt
+android/.../messenger/meldung/ Chat-Meldungen in Kotlin: Nachrichtenstil, Antworten, gelesen, Verlaufsanfrage, Verknüpfungen, Töne
 ```
 
 Die Seiten kennen nur `MessengerDienst`. Der Dienst kennt nur Schnittstellen
@@ -110,8 +111,9 @@ Der Notfall meldet sich immer; auf Android als Alarm in Kotlin (siehe
 - **FCM** (Android, iOS): `FcmZustellung` meldet das Token nach jeder
   Verbindung an (`POST /api/push/fcm {app, token, deviceId, geraet}`), beim
   Abmelden ab (`DELETE`). Der Server schickt nur Kennungen
-  (`typ, convId, msgId, notfall`); `fcmImHintergrund` holt die Nachricht
-  selbst und entschlüsselt DMs auf dem Gerät (`pushAuswerten`). Fehlt
+  (`typ, convId, msgId, notfall`); die App holt die Nachricht selbst und
+  entschlüsselt DMs auf dem Gerät (`pushAuswerten`): iOS in
+  `fcmImHintergrund`, Android über Kotlin (siehe „Meldungen mit Knöpfen“). Fehlt
   `android/app/google-services.json`, wird das Google-Services-Plugin nicht
   angewendet und FCM ist still aus. Der Dienstkonto-Schlüssel liegt nur am
   Server (`/run/secrets/fcm/<paket>.json`).
@@ -139,6 +141,58 @@ Der Notfall meldet sich immer; auf Android als Alarm in Kotlin (siehe
     fragt eine Meldung „Eigene Verbindung nötig“; ein Tipp startet ihn.
   - Einstellungen zeigen „Zustellung: FCM“ bzw. „Zustellung: eigene
     Verbindung“ mit Grund (z. B. „Automatisch (offline)“).
+### Meldungen mit Knöpfen (Android)
+
+Wie die Kotlin-App (DirectReplyReceiver, MarkAsReadReceiver,
+NotificationHelper, MessengerVerbindung) und die SMS-Seite (`SmsMeldungen.kt`):
+
+- **Chat-Meldung** (`meldung/ChatMeldungen.kt`): je Chat eine im
+  Nachrichtenstil (Absender, Gruppe, letzte Nachrichten; dieselbe Nachricht aus
+  FCM und MQTT nur einmal, über die `clientMsgId`), Knöpfe **„Antworten“**
+  (Direktantwort, nicht in Kanälen ohne Schreibrecht) und **„Als gelesen
+  markieren“**, Verknüpfung je Chat (`ChatVerknuepfungen.kt`, Bereich
+  „Unterhaltungen“, Teilen-Ziel, langes Drücken aufs Symbol). Kanal wie bisher
+  (`ch.rosenweg4303.messenger.nachrichten`). Andere Plattformen: einfache
+  Meldung der Basis.
+- **Verlaufsanfrage** eines neuen eigenen Geräts: Meldung mit Gerät, Zeit,
+  Schlüssel und **„Bestätigen“/„Ablehnen“** (beide nur entsperrt,
+  `setAuthenticationRequired`). Der Entscheid geht mit Besitzbeweis wie im
+  Fenster der App (`E2eDm.entscheiden`: Challenge, Signatur des
+  Geräteschlüssels) – das geht ohne offene App, der Schlüssel liegt im
+  Schlüsselbund. Zusätzlich: die Anfrage wird frisch beim Server geholt, und
+  nur wenn ihr Schlüssel noch den Fingerabdruck aus der Meldung hat, wird
+  entschieden (sonst Meldung „nichts entschieden, bitte prüfen“). Gezeigt von
+  FCM (`typ=verlaufsanfrage`, neueste offene Anfrage), vom Vordergrund-Dienst
+  und von der App im Hintergrund (`VerlaufsMelder`); in der offenen App fragt
+  weiter das Fenster.
+- **Ausführen:** Ein Knopf legt in Kotlin einen Auftrag in eine Warteschlange
+  (`MeldungAuftraege.kt`, SharedPreferences, verfällt nach 6 h). Eine Engine
+  mit verbundenem `MessengerDienst` nimmt ihn (gesperrt für andere 60 s) und
+  führt ihn über den normalen Weg aus (`auftragAusfuehren`: `senden` mit fester
+  `clientMsgId` – doppelt = einmal; `gelesenMarkieren`: Lesebestätigungen,
+  Zähler 0, `POST …/read`; Notfälle bleiben offen, die bestätigt nur
+  „Verstanden“). Wer: die App oder der Vordergrund-Dienst (`MeldungBruecke`),
+  sonst eine kurze Engine ohne Fenster (`meldungHintergrund` in main.dart,
+  Client-ID `akt_…`, Ablage der App, höchstens 90 s). Ohne Verbindung bleibt
+  der Auftrag liegen, bis eine Engine verbunden ist; geht er nicht (z. B. kein
+  Schreibrecht), zeigt Kotlin „Antwort nicht gesendet“ mit Grund.
+- **FCM auf Android:** firebase_messaging bekommt keinen Hintergrund-Handler
+  mehr. `NotfallFcm.kt` nimmt jede Datennachricht direkt an und gibt Chats und
+  Verlaufsanfragen an `MeldungKanal.push`: läuft eine Engine mit Dienst, macht
+  sie die Meldung (verbunden: kommt ohnehin über MQTT), sonst die kurze Engine
+  (`goAsync`, höchstens 9 s). Grund: in der Engine von firebase_messaging gibt
+  es die Kanäle der App nicht, also keine Knöpfe.
+
+### Eigene Töne (offene App, alle Plattformen)
+
+Wie die PWA (`beep`, `alarmSound`, `okChime`): `assets/toene/*.wav`, selbst
+erzeugt (`assets/toene/erzeugen.py`, Lizenz der App). `neu` (anderer Chat,
+Ankündigung), `leise` (offener Chat), `alarm` (Notfall; auf Android klingt die
+Sirene aus Kotlin), `ok` (Entwarnung, nach „Verstanden“). Einstellungen „Töne“
+und „Ton im offenen Chat“; Notfall und Entwarnung klingen immer. Kein
+zusätzliches Paket (`lib/plattform/toene.dart`): Android MediaPlayer, iOS
+AudioServices, macOS NSSound, Windows `PlaySoundW` (dart:ffi), Linux
+`paplay`/`pw-play`/`aplay`, Web Audio-Element.
 
 ## Notfall-Alarm (Android)
 
@@ -322,8 +376,11 @@ Person (`userId`), wird sie geleert. Im Web bleibt alles nur im Speicher.
 - Die Basis gibt keine Geräte-Kennung heraus; die App nimmt eine zufällige
   Kennung (sha256) für `geraet_kennung`.
 - macOS fragt beim ersten Mal nach dem eigenen Schlüsselbund-Eintrag.
-- In der offenen App klingt nur der System-Klick (eigene Töne fehlen noch);
-  Systemmeldungen nutzen den Ton des Systems.
+- Systemmeldungen nutzen den Ton des Systems (eigene Töne nur in der offenen App).
+- Meldungen mit Knöpfen gibt es nur auf Android; iOS und Desktop zeigen die
+  einfache Meldung der Basis (Antippen öffnet den Chat).
+- Liest ein anderes eigenes Gerät einen Chat, bleibt die Meldung hier stehen,
+  bis die App den Chat öffnet.
 - iOS: APNs-Schlüssel fehlt (siehe oben).
 - Web: keine Meldungen bei geschlossenem Tab (FCM-Web-Push fehlt).
 - Bilder aus der Zwischenablage einfügen (PWA: Einfügen) fehlt: dafür bräuchte es

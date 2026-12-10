@@ -140,6 +140,11 @@ void main() {
       vorn = false;
       h.neueNachricht(g, nachricht('bewohner', 3), 'Hans', imOffenenChat: false);
       expect(gezeigt.last.titel, 'Hans · Bewohner');
+      // fuer die Meldung im Nachrichtenstil (Android): Absender, Chat, Kennung, Antworten
+      expect(gezeigt.last.absender, 'Hans');
+      expect(gezeigt.last.chat, 'Bewohner');
+      expect(gezeigt.last.nachricht, 'c3');
+      expect(gezeigt.last.antworten, isTrue);
       h.krise(true);
       h.ungelesen(3);
       expect(krise, isTrue);

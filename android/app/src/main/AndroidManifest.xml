@@ -185,6 +185,8 @@
         <receiver android:name=".sms.SmsGesendet" android:exported="false" />
         <receiver android:name=".sms.SmsZugestellt" android:exported="false" />
         <receiver android:name=".sms.MeldungAktion" android:exported="false" />
+        <!-- Knoepfe der Rosenweg-Meldungen: Antworten, Als gelesen markieren, Verlauf bestaetigen/ablehnen -->
+        <receiver android:name=".meldung.ChatAktion" android:exported="false" />
         <receiver android:name=".sms.GeplantWecker" android:exported="false" />
         <receiver
             android:name=".sms.GeplantNeuStellen"

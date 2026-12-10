@@ -15,6 +15,7 @@ import 'package:rosenweg_basis/rosenweg_basis.dart' show Protokoll;
 import '../ablage/ablage_basis.dart';
 import '../erweiterungen.dart';
 import '../protokoll.dart';
+import '../store_api.dart' show StoreApi;
 import '../zugang.dart' show GeheimAblage;
 import 'krypto.dart';
 import 'krypto.dart' as krypto;
@@ -333,31 +334,54 @@ class E2eDm extends ChangeNotifier implements DmVerschluesselung {
   Future<void> _pruefeAnfragen() async {
     final u = _u;
     if (u == null) return;
-    final r = await u.api.json('GET', '/api/link/requests?deviceId=${Uri.encodeComponent(u.geraetId)}');
-    final l = r is Map && r['requests'] is List ? r['requests'] as List : const [];
     var neu = false;
-    for (final q in l) {
-      if (q is! Map || q['pubkey'] is! String) continue;
-      final id = '${q['id']}';
-      if ('${q['deviceId']}'.startsWith('hist-') || !_gefragt.add(id)) continue;
-      anfragen.add(Verlaufsanfrage(
-        id: id,
-        deviceId: '${q['deviceId']}',
-        pubkey: q['pubkey'] as String,
-        label: q['label'] as String?,
-        zeit: DateTime.tryParse('${q['createdAt']}')?.toLocal(),
-      ));
+    for (final a in await offeneAnfragen(u.api, u.geraetId)) {
+      if (!_gefragt.add(a.id)) continue;
+      anfragen.add(a);
       neu = true;
     }
     if (neu) notifyListeners();
   }
 
+  /// Offene Verlaufsanfragen anderer eigener Geraete beim Server (auch fuer
+  /// die Meldung aus FCM, ohne angemeldeten Schluessel).
+  static Future<List<Verlaufsanfrage>> offeneAnfragen(StoreApi api, String geraetId) async {
+    final r = await api.json('GET', '/api/link/requests?deviceId=${Uri.encodeComponent(geraetId)}');
+    final l = r is Map && r['requests'] is List ? r['requests'] as List : const [];
+    return [
+      for (final q in l)
+        if (q is Map && q['pubkey'] is String && !'${q['deviceId']}'.startsWith('hist-'))
+          Verlaufsanfrage(
+            id: '${q['id']}',
+            deviceId: '${q['deviceId']}',
+            pubkey: q['pubkey'] as String,
+            label: q['label'] as String?,
+            zeit: DateTime.tryParse('${q['createdAt']}')?.toLocal(),
+          ),
+    ];
+  }
+
+  /// Angemeldet und bereit zum Entscheiden (nach [bereit])?
+  bool get kannEntscheiden => _u != null && _sig != null;
+
+  /// Eine Anfrage, frisch vom Server (Knopf in der Meldung): null = nicht
+  /// (mehr) offen. Der Fingerabdruck wird hier aus dem Schluessel berechnet.
+  Future<Verlaufsanfrage?> offeneAnfrage(String id) async {
+    final u = _u;
+    if (u == null) return null;
+    for (final a in await offeneAnfragen(u.api, u.geraetId)) {
+      if (a.id == id) return a;
+    }
+    return null;
+  }
+
   /// Bestaetigen oder ablehnen (mit Besitzbeweis); bestaetigt = Verlauf nur an
-  /// dieses Geraet mit diesem Schluessel nachschieben.
-  Future<void> entscheiden(Verlaufsanfrage a, bool ok) async {
+  /// dieses Geraet mit diesem Schluessel nachschieben. [abwarten]: bis das
+  /// Nachschieben fertig ist (kurze Engine ohne Fenster, die danach endet).
+  Future<void> entscheiden(Verlaufsanfrage a, bool ok, {bool abwarten = false}) async {
     final u = _u;
     if (u == null) return;
-    anfragen.remove(a);
+    anfragen.removeWhere((x) => x.id == a.id);
     notifyListeners();
     final fp = a.fingerabdruck; // selbst berechnet
     final decision = ok ? 'confirm' : 'deny';
@@ -372,7 +396,13 @@ class E2eDm extends ChangeNotifier implements DmVerschluesselung {
       'signature': sig,
       'sigFormat': 'p1363',
     });
-    if (ok) unawaited(_nachschieben(nur: (deviceId: a.deviceId, pubkey: a.pubkey), fp: fp));
+    if (!ok) return;
+    final f = _nachschieben(nur: (deviceId: a.deviceId, pubkey: a.pubkey), fp: fp);
+    if (abwarten) {
+      await f;
+    } else {
+      unawaited(f);
+    }
   }
 
   bool _kuerzlich(Object? ts) {

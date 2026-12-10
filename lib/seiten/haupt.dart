@@ -7,8 +7,10 @@ import 'package:rosenweg_basis/rosenweg_basis.dart';
 import '../app.dart';
 import '../messenger/aufbau.dart';
 import '../messenger/dienst.dart';
+import '../messenger/e2e/dm.dart';
 import '../plattform/android_dienst.dart';
 import '../plattform/fcm.dart';
+import '../plattform/meldung_android.dart';
 import '../plattform/meldung_system.dart';
 import '../plattform/notfall_android.dart';
 import '../plattform/system_hinweise.dart';
@@ -48,6 +50,8 @@ class _HauptState extends State<Haupt> with WidgetsBindingObserver {
   StreamSubscription<String>? _smsFehler;
   void Function()? _austragen;
   NotfallBruecke? _bruecke;
+  MeldungBruecke? _meldungen;
+  VerlaufsMelder? _verlauf;
   final _oeffnen = StreamController<String>.broadcast();
   StreamSubscription<String>? _getippt;
   var _vorn = WidgetsBinding.instance.lifecycleState == null || WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
@@ -89,12 +93,23 @@ class _HauptState extends State<Haupt> with WidgetsBindingObserver {
     _austragen = widget.sitzung.vorAbmelden(() async {
       await AndroidDienst.aus();
       await NotfallAndroid.abmelden();
+      await MeldungAndroid.abmelden();
       await _d.abmelden();
     });
     if (widget.dienst == null && !attrappe) {
       unawaited(_plattform());
       // „Verstanden“ auf dem Android-Vollbild: Bestaetigung ueber diesen Dienst senden
       _bruecke = NotfallBruecke(_d)..anmelden();
+      // Knoepfe der Meldungen (Antworten, gelesen, Verlauf) und FCM-Meldungen ohne Verbindung (Android)
+      _meldungen = MeldungBruecke(_d, app: true, push: (p) async {
+        final m = await pushAuswerten(widget.sitzung.app, p, geteilt: widget.sitzung.geteiltesTelefon);
+        if (m != null) await meldungZeigen(widget.sitzung.app, m);
+      })
+        ..anmelden();
+      final e2e = _d.dm;
+      if (MeldungAndroid.moeglich && e2e is E2eDm) {
+        _verlauf = VerlaufsMelder(e2e, vordergrund: () => _vorn, zeigen: (m) => meldungZeigen(widget.sitzung.app, m))..anmelden();
+      }
     }
     unawaited(_d.starten());
     _smsEingang = _sms.eingaenge.listen(_eingang);
@@ -155,6 +170,8 @@ class _HauptState extends State<Haupt> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _austragen?.call();
     _bruecke?.abmelden();
+    _meldungen?.abmelden();
+    _verlauf?.abmelden();
     unawaited(_getippt?.cancel());
     unawaited(_oeffnen.close());
     unawaited(_smsEingang?.cancel());
