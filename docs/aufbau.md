@@ -391,6 +391,49 @@ Kotlin-App schliessen).
 - Attrappe: «Ankündigungen» mit langem Verlauf (mehr als eine Seite) und einem
   Nachtrag, der die älteste Nachricht zitiert.
 
+## Darstellung und App-Sperre
+
+Issue #15, Punkt 6. Vorbild ist die Kotlin-App (Fossify Messages: Farben
+anpassen, Schriftgrösse, Datums-/Zeitformat, Sprache, App-Passwortschutz); die
+PWA folgt dem Browser und hat dafür nichts Eigenes. Abschnitte «Darstellung»
+und «App-Sperre» der Einstellungsseite (`lib/seiten/einstellungen_darstellung.dart`),
+Werte in `Darstellung` (`lib/seiten/darstellung.dart`, App-Speicher
+`einstellungen`, je Gerät).
+
+| Einstellung | Werte | Wirkung |
+|---|---|---|
+| Thema | wie das System (Standard), hell, dunkel, schwarz (OLED) | `themeMode` der MaterialApp; Farben bleiben `rosenwegThema` mit Gruppenfarbe |
+| Schriftgrösse | klein, normal, gross, sehr gross (×0,875 … ×1,3) | `TextScaler` der ganzen App, zusätzlich zur Systemgrösse |
+| Datumsformat | Standard `d.M.yyyy` (wie bisher) und die acht von Fossify | Chatliste (ohne Jahr), Tageszeilen, Details, geteilte Medien, SMS |
+| 24-Stunden-Format | an (Standard) / aus (2:05 PM) | alle Uhrzeiten |
+| Sprache | Deutsch (Standard), English, wie das Gerät | `locale` der MaterialApp (Flutters eigene Texte), Datum/Zeit, Sperrschirm; übrige Texte noch deutsch |
+
+Thema-Modus und Sprache legt die MaterialApp der Basis (`RosenwegRahmen`)
+fest. Darum startet der Messenger mit `messengerStarten`/`MessengerRahmen`
+(`lib/seiten/rahmen.dart`): dieselbe MaterialApp aus denselben Teilen der
+Basis, dazu `themeMode`, `locale` und die App-Sperre im `builder`. Sobald die
+Basis das anbietet, kann der eigene Rahmen weg.
+
+**App-Sperre** (`lib/seiten/app_sperre.dart`, wie Fossify `AppLockManager`):
+beim Start und nach mehr als 30 s im Hintergrund (wählbar: sofort, 30 s,
+1/5/15 min) liegt der Sperrschirm über allem. Die App darunter läuft weiter
+(Verbindung, Meldungen, Notfall-Alarm), ist aber unsichtbar, ohne Fokus und
+nicht bedienbar. Ein- und Ausschalten nur mit der bisherigen Sperre.
+
+- Android: «Fingerabdruck, Gesicht oder Geräte-PIN» über die Bildschirmsperre
+  des Geräts, ohne Zusatzpaket (`sperre/GeraeteSperre.kt`: `BiometricPrompt`
+  des Systems ab Android 10, darunter `KeyguardManager`). Ist am Gerät keine
+  Bildschirmsperre mehr eingerichtet (das ging nur mit der alten), fällt die
+  App-Sperre weg. Wahlweise auch hier die eigene PIN.
+- Computer, Browser, iOS: eigene PIN (4–12 Ziffern), gespeichert nur Salz und
+  PBKDF2-SHA256 (20 000 Runden, pointycastle). Begründung: läuft auf allen
+  Plattformen gleich und ohne Paket; Windows Hello/Touch ID gäbe es nur mit
+  `local_auth` (FragmentActivity auf Android, Linux und Web fehlen ganz), und
+  am Computer schützt meist schon die Sitzung des Betriebssystems.
+- Nach 5 falschen PINs 30 s warten. «PIN vergessen?» meldet ab (die
+  Nachrichten auf dem Gerät werden gelöscht), erst dann fällt die Sperre weg;
+  auf geteilten Telefonen nicht (Abmelden nur über Rosenweg Gerät).
+
 ## Lokale Ablage
 
 JSON-Dateien je Gespräch (höchstens 2000 Nachrichten), atomar geschrieben,

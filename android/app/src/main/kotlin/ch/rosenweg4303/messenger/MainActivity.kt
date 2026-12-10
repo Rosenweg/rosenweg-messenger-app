@@ -6,6 +6,7 @@ import android.os.Bundle
 import ch.rosenweg4303.messenger.notfall.NotfallKanal
 import ch.rosenweg4303.messenger.sms.SmsKanal
 import ch.rosenweg4303.messenger.sms.SmsModus
+import ch.rosenweg4303.messenger.sperre.GeraeteSperre
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -29,6 +30,8 @@ class MainActivity : FlutterActivity() {
 
     @Deprecated("Rolle als Standard-SMS-App (RoleManager) kommt hier zurueck")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        // App-Sperre (Android 8/9: Abfrage der Bildschirmsperre)
+        if (GeraeteSperre.ergebnis(requestCode, resultCode)) return
         if (sms?.ergebnis(requestCode) != true) {
             @Suppress("DEPRECATION")
             super.onActivityResult(requestCode, resultCode, data)
@@ -41,6 +44,8 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        // App-Sperre mit Fingerabdruck, Gesicht oder Geraete-PIN (sperre/GeraeteSperre.kt)
+        GeraeteSperre.anmelden(this, flutterEngine.dartExecutor.binaryMessenger)
         // SMS/MMS (lib/sms/sms_plattform.dart)
         sms = SmsKanal(this, flutterEngine.dartExecutor.binaryMessenger)
         // Vordergrund-Dienst "eigene Verbindung" (lib/plattform/android_dienst.dart). Starten und

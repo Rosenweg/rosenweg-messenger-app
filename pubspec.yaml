@@ -13,6 +13,10 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  # Sprache der App (Deutsch/Englisch) fuer Flutters eigene Texte; Teil des
+  # Flutter-SDK, schon ueber rosenweg_basis im Lock.
+  flutter_localizations:
+    sdk: flutter
   cupertino_icons: ^1.0.8
   # Gemeinsame Basis der Rosenweg-Apps: Anmeldung (Karte, QR, Konto, still per
   # Kerberos), API, Gerüst (Handy/Desktop), Updater, Logo-Baukasten.

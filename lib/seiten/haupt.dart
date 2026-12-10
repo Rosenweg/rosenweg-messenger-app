@@ -16,7 +16,9 @@ import '../plattform/tray_zaehler.dart';
 import '../sms/sms_dienst.dart';
 import '../sms/sms_plattform.dart';
 import 'chats.dart';
+import 'darstellung.dart';
 import 'einstellungen.dart';
+import 'einstellungen_darstellung.dart';
 import 'meldungen.dart';
 import 'sms_eingang.dart';
 import 'sms_verwaltung.dart';
@@ -173,7 +175,12 @@ class _HauptState extends State<Haupt> with WidgetsBindingObserver {
         titel: Text(app.name),
         logo: Padding(padding: const EdgeInsets.all(10), child: FarbLogo(sitzung: widget.sitzung, klein: true)),
         sitzung: widget.sitzung,
-        einstellungen: (_) => [...messengerEinstellungen(_e, _d), if (_sms.moeglich) smsEinstellungen(_sms)],
+        einstellungen: (_) => [
+          ...messengerEinstellungen(_e, _d),
+          // Darstellung und App-Sperre (Issue #15, Punkt 6)
+          ...darstellungsEinstellungen(Darstellung.aktuell),
+          if (_sms.moeglich) smsEinstellungen(_sms),
+        ],
         maxBreite: null,
         band: _baender(),
         inhalt: MeldungsWache(

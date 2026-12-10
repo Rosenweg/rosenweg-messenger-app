@@ -19,6 +19,8 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <!-- App-Sperre mit Fingerabdruck/Gesicht (sperre/GeraeteSperre.kt); normale Berechtigung, ohne Nachfrage -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <!-- Stufe 2: SMS/MMS als Standard-SMS-App, nur auf geteilten Rosenweg-Telefonen
          (lib/sms, android/.../sms/SmsModus.kt). Auf privaten Telefonen sind die
          SMS-Bausteine per PackageManager aus und es wird nichts davon angefragt. -->

@@ -9,6 +9,7 @@ import '../messenger/protokoll.dart';
 import '../sms/sms_dienst.dart';
 import 'bilder.dart';
 import 'chat_verwaltung.dart';
+import 'darstellung.dart';
 import 'gespraech.dart';
 import 'neuer_chat.dart';
 import 'sms_gespraech.dart';
@@ -372,8 +373,10 @@ String zeitKurz(DateTime z, {DateTime? jetzt}) {
   final heute = DateTime(n.year, n.month, n.day);
   final tag = DateTime(z.year, z.month, z.day);
   final d = heute.difference(tag).inDays;
-  if (d == 0) return '${z.hour.toString().padLeft(2, '0')}:${z.minute.toString().padLeft(2, '0')}';
-  if (d == 1) return 'gestern';
-  if (d < 7) return const ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'][z.weekday - 1];
-  return '${z.day}.${z.month}.';
+  // Formate und Sprache aus den Einstellungen (Darstellung)
+  final f = Darstellung.aktuell;
+  if (d == 0) return f.uhr(z);
+  if (d == 1) return f.gestern;
+  if (d < 7) return f.wochentag(z.weekday);
+  return f.datumKurz(z);
 }

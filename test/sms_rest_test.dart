@@ -10,7 +10,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rosenweg_basis/rosenweg_basis.dart';
-import 'package:rosenweg_messenger_app/messenger/protokoll.dart';
 import 'package:rosenweg_messenger_app/seiten/sms_gespraech.dart';
 import 'package:rosenweg_messenger_app/seiten/sms_verwaltung.dart';
 import 'package:rosenweg_messenger_app/sms/sms_dienst.dart';

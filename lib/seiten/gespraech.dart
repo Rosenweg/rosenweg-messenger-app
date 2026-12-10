@@ -11,6 +11,7 @@ import '../messenger/dienst.dart';
 import '../messenger/protokoll.dart';
 import 'chat_verwaltung.dart' show markierterText;
 import 'chats.dart';
+import 'darstellung.dart';
 import 'gruppen_info.dart';
 import 'medien.dart';
 import 'nachricht_aktionen.dart';
@@ -840,7 +841,8 @@ class _Tag extends StatelessWidget {
   Widget build(BuildContext context) {
     final n = DateTime.now();
     final d = DateTime(n.year, n.month, n.day).difference(DateTime(z.year, z.month, z.day)).inDays;
-    final text = d == 0 ? 'Heute' : (d == 1 ? 'Gestern' : '${z.day}.${z.month}.${z.year}');
+    final f = Darstellung.aktuell;
+    final text = d == 0 ? f.heute : (d == 1 ? f.gesternGross : f.datum(z));
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: Chip(label: Text(text), visualDensity: VisualDensity.compact),
@@ -1013,7 +1015,7 @@ class NachrichtenBlase extends StatelessWidget {
     );
   }
 
-  static String _uhr(DateTime z) => '${z.hour.toString().padLeft(2, '0')}:${z.minute.toString().padLeft(2, '0')}';
+  static String _uhr(DateTime z) => Darstellung.aktuell.uhr(z);
 }
 
 /// 🕓 unterwegs · ✓ gesendet · ✓✓ grau zugestellt · ✓✓ blau gelesen.

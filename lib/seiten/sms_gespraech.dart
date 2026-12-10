@@ -18,6 +18,7 @@ import 'package:rosenweg_basis/rosenweg_basis.dart';
 import '../sms/sms_dienst.dart';
 import '../sms/sms_modell.dart';
 import 'chats.dart';
+import 'darstellung.dart';
 import 'nachricht_aktionen.dart' show textAuswaehlen;
 import 'sms_verwaltung.dart';
 
@@ -709,7 +710,7 @@ class _TagZeile extends StatelessWidget {
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.symmetric(vertical: 8),
         child: Center(
-          child: Text('${z.day}.${z.month}.${z.year}', style: Theme.of(context).textTheme.labelSmall),
+          child: Text(Darstellung.aktuell.datum(z), style: Theme.of(context).textTheme.labelSmall),
         ),
       );
 }
@@ -749,8 +750,8 @@ Future<DateTime?> zeitWaehlen(BuildContext context, {DateTime? start}) async {
   return z;
 }
 
-String uhrzeit(DateTime z) => '${z.hour.toString().padLeft(2, '0')}:${z.minute.toString().padLeft(2, '0')}';
-String datumZeit(DateTime z) => '${z.day}.${z.month}.${z.year} ${uhrzeit(z)}';
+String uhrzeit(DateTime z) => Darstellung.aktuell.uhr(z);
+String datumZeit(DateTime z) => Darstellung.aktuell.datumZeit(z);
 
 /// Kopf des Gespraechs (breit: neben der Liste) mit dem Menue des Gespraechs.
 class SmsKopf extends StatelessWidget {

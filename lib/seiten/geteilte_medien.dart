@@ -13,6 +13,7 @@ import 'package:rosenweg_basis/rosenweg_basis.dart';
 
 import '../messenger/dienst.dart';
 import '../messenger/protokoll.dart';
+import 'darstellung.dart';
 import 'medien.dart';
 
 /// Anhaenge eines Chats, neueste zuerst, je Medium nur einmal (wie collectConvMedia).
@@ -193,7 +194,7 @@ class _GeteilteMedienSeiteState extends State<GeteilteMedienSeite> {
       );
 }
 
-String _datum(DateTime z) => '${z.day}.${z.month}.${z.year}';
+String _datum(DateTime z) => Darstellung.aktuell.datum(z);
 
 /// Quadratisches Vorschaubild; Tipp oeffnet es gross (wie im Chat).
 class MedienKachel extends StatefulWidget {
