@@ -10,6 +10,7 @@ import '../messenger/dienst.dart';
 import '../plattform/android_dienst.dart';
 import '../plattform/fcm.dart';
 import '../plattform/meldung_system.dart';
+import '../plattform/notfall_android.dart';
 import '../plattform/system_hinweise.dart';
 import '../plattform/tray_zaehler.dart';
 import '../sms/sms_dienst.dart';
@@ -46,6 +47,7 @@ class _HauptState extends State<Haupt> with WidgetsBindingObserver {
   StreamSubscription<SmsEingang>? _smsEingang;
   StreamSubscription<String>? _smsFehler;
   void Function()? _austragen;
+  NotfallBruecke? _bruecke;
   final _oeffnen = StreamController<String>.broadcast();
   StreamSubscription<String>? _getippt;
   var _vorn = WidgetsBinding.instance.lifecycleState == null || WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
@@ -54,8 +56,13 @@ class _HauptState extends State<Haupt> with WidgetsBindingObserver {
   /// Vordergrund-Dienst (Android) ein; Ungelesen in den Infobereich.
   MessengerDienst _echt() {
     final app = widget.sitzung.app;
+    // Android: Notfall-Alarm in Kotlin (Sirene, Vollbild, Wiederholung per AlarmManager)
+    const nativ = NotfallAndroid();
+    final android = NotfallAndroid.moeglich;
     return messengerFuer(
       widget.sitzung,
+      notfallSelbstWiederholen: !android,
+      notfallBekannt: android ? nativ.istBekannt : null,
       hinweise: SystemHinweise(
         app: app,
         innen: AppHinweise(_e),
@@ -63,6 +70,7 @@ class _HauptState extends State<Haupt> with WidgetsBindingObserver {
         vordergrund: () => _vorn || AndroidDienst.laeuft,
         beiKrise: (a) => unawaited(AndroidDienst.krise(a)),
         beiUngelesen: (n) => unawaited(trayUngelesen(app.name, n)),
+        notfallNativ: android ? nativ : null,
       ),
       zustellung: [
         FcmZustellung(beiNachricht: (_) {
@@ -80,9 +88,14 @@ class _HauptState extends State<Haupt> with WidgetsBindingObserver {
     // Abmelden in der Basis: vorher offline melden, Zugang loeschen, Daten weg
     _austragen = widget.sitzung.vorAbmelden(() async {
       await AndroidDienst.aus();
+      await NotfallAndroid.abmelden();
       await _d.abmelden();
     });
-    if (widget.dienst == null && !attrappe) unawaited(_plattform());
+    if (widget.dienst == null && !attrappe) {
+      unawaited(_plattform());
+      // „Verstanden“ auf dem Android-Vollbild: Bestaetigung ueber diesen Dienst senden
+      _bruecke = NotfallBruecke(_d)..anmelden();
+    }
     unawaited(_d.starten());
     _smsEingang = _sms.eingaenge.listen(_eingang);
     _smsFehler = _sms.fehler.listen((t) {
@@ -133,12 +146,15 @@ class _HauptState extends State<Haupt> with WidgetsBindingObserver {
     _d.sichtbar(_vorn);
     // zurueck aus den Systemeinstellungen (Standard-Apps): Rolle neu pruefen
     if (_vorn) unawaited(_sms.modusLaden());
+    // Zustellweg (FCM oder eigene Verbindung) beim Zurueckkommen neu pruefen
+    if (_vorn && widget.dienst == null && !attrappe) unawaited(Zustellweg.pruefen());
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _austragen?.call();
+    _bruecke?.abmelden();
     unawaited(_getippt?.cancel());
     unawaited(_oeffnen.close());
     unawaited(_smsEingang?.cancel());

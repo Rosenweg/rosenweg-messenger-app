@@ -5,12 +5,17 @@
     <!-- Scannen und Foto (rosenweg_basis); NFC fuer die Rosenweg-Karte bringt die Basis mit -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
-    <!-- Meldungen (Android 13+), Notfall auf dem ganzen Bildschirm -->
+    <!-- Meldungen (Android 13+). Notfall-Alarm (notfall/, docs/play-richtlinien.md):
+         Vollbild ueber dem Sperrbildschirm (Android 14+ nur mit Freigabe der Person, sonst
+         Banner), "Nicht stoeren" durchbrechen (nur mit Freigabe der Person), Vibration -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
-    <!-- "Auch ohne Internet erreichbar": Vordergrund-Dienst mit MQTT im WLAN -->
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Vordergrund-Dienste: eigene Verbindung (specialUse) und Sirene (mediaPlayback) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
@@ -26,9 +31,10 @@
     <uses-permission android:name="android.permission.READ_CONTACTS" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
-    <!-- geplante Nachrichten: genauer Wecker (ab 13 ohne Freigabe, wie im Fork) -->
-    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
-    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <!-- Genaue Wecker: Notfall-Wiederholung alle 2 min, geplante SMS. Nur SCHEDULE_EXACT_ALARM
+         (Freigabe der Person, Pruefung canScheduleExactAlarms, sonst ungenau); USE_EXACT_ALARM
+         ist bei Google Play Wecker- und Kalender-Apps vorbehalten. -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
     <application
         android:label="Rosenweg Messenger (Vorschau)"
@@ -56,16 +62,50 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <!-- Eigene Verbindung (MQTT zum Broker der Anlage), wenn FCM nicht geht oder die Person
+             es will. Starten/Stoppen (auch nach Neustart): Zustellweg der Basis. -->
         <service
             android:name=".MessengerDienst"
             android:exported="false"
-            android:foregroundServiceType="remoteMessaging" />
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Persistent connection to the residents' own MQTT message broker on the local network, used only when Firebase Cloud Messaging cannot deliver (no Google Play services, no FCM token, or the local network has no internet during an outage) or when the user turns it on. It delivers emergency alarms and chat messages of the housing cooperative." />
+        </service>
+        <!-- Notfall-Alarm (notfall/): Vollbild, Sirene, Wecker, FCM direkt -->
+        <activity
+            android:name=".notfall.NotfallActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:taskAffinity="ch.rosenweg4303.messages.notfall"
+            android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" />
+        <service
+            android:name=".notfall.NotfallSirene"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+        <!-- Wiederholung und "Verstanden": nur die App selbst (explizite PendingIntents) -->
         <receiver
-            android:name=".DienstStart"
+            android:name=".notfall.NotfallEmpfang"
+            android:exported="false" />
+        <!-- Neustart/Update: nur diese System-Broadcasts (geschuetzt; exported=false genuegt) -->
+        <receiver
+            android:name=".notfall.NotfallStart"
             android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+        <!-- FCM direkt in Kotlin (neben firebase_messaging); senden darf nur Google Play -->
+        <receiver
+            android:name=".notfall.NotfallFcm"
+            android:exported="true"
+            android:permission="com.google.android.c2dm.permission.SEND">
+            <intent-filter>
+                <action android:name="com.google.android.c2dm.intent.RECEIVE" />
             </intent-filter>
         </receiver>
         <!-- SMS-Weg (sms:/smsto:/mms:/mmsto:): fuer die Rolle "Standard-SMS-App" noetig.

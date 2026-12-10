@@ -41,7 +41,7 @@ void main() {
   late MessengerDienst d;
   var widerrufen = 0;
 
-  MessengerDienst bauen({Duration? antwort}) {
+  MessengerDienst bauen({Duration? antwort, bool selbst = true, Future<bool> Function(Gespraech g, Nachricht n)? bekannt}) {
     server = AttrappeServer(antwortVerzoegerung: antwort);
     zugang = AttrappeZugang();
     store = AttrappeStore(server);
@@ -55,6 +55,8 @@ void main() {
       geraetId: () async => 'dev_test',
       hinweise: hinweise,
       notfallWiederholung: const Duration(milliseconds: 30),
+      notfallSelbstWiederholen: selbst,
+      notfallBekannt: bekannt,
       onWiderrufen: () async => widerrufen++,
     );
   }
@@ -177,6 +179,42 @@ void main() {
     await warten();
     expect(d.notfall, isNull);
     expect(hinweise.ereignisse, contains('entwarnung'));
+  });
+
+  test('Notfall Android: Wiederholung in Kotlin, eigene Lesebestaetigung beendet, Verstanden aus Kotlin', () async {
+    bauen(selbst: false);
+    await d.starten();
+    await warten();
+    String jetzt() => '${DateTime.now().millisecondsSinceEpoch}';
+    broker.vonAussen('bcast/notfall/msg/11', '{"clientMsgId":"c_n_9","ts":${jetzt()},"body":"Rauch im Treppenhaus"}');
+    await warten(100);
+    expect(d.notfall?.nachricht.text, 'Rauch im Treppenhaus');
+    // kein Dart-Timer: nur einmal gemeldet (Kotlin wiederholt)
+    expect(hinweise.ereignisse.where((e) => e == 'notfall').length, 1);
+    // ein anderes eigenes Geraet hat „Verstanden“ getippt
+    broker.vonAussen('receipt/notfall/7', '{"msgId":"c_n_9","state":"read","ts":${jetzt()}}');
+    await warten();
+    expect(d.notfall, isNull);
+
+    broker.vonAussen('bcast/notfall/msg/11', '{"clientMsgId":"c_n_10","ts":${jetzt()},"body":"Wasser"}');
+    await warten();
+    expect(d.notfall, isNotNull);
+    // „Verstanden“ auf dem Android-Vollbild: Bestaetigung aus der Warteschlange
+    expect(await d.notfallQuittieren('notfall', clientMsgId: 'c_n_10'), isTrue);
+    expect(d.notfall, isNull);
+    expect(broker.gesendet.any((s) => s.topic == 'receipt/notfall/7' && s.text.contains('c_n_10') && s.text.contains('"read"')), isTrue);
+    // unbekannte Nachricht: nichts zu tun, aus der Warteschlange
+    expect(await d.notfallQuittieren('notfall', clientMsgId: 'gibt_es_nicht'), isTrue);
+  });
+
+  test('Notfall schon in Kotlin bestaetigt: kein Fenster', () async {
+    bauen(selbst: false, bekannt: (g, n) async => n.clientMsgId == 'c_n_alt');
+    await d.starten();
+    await warten();
+    broker.vonAussen('bcast/notfall/msg/11', '{"clientMsgId":"c_n_alt","ts":${DateTime.now().millisecondsSinceEpoch},"body":"Feuer"}');
+    await warten();
+    expect(d.notfall, isNull);
+    expect(hinweise.ereignisse, isNot(contains('notfall')));
   });
 
   test('Ankuendigung und Krisenmodus', () async {

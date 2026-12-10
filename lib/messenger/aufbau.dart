@@ -15,6 +15,7 @@ import 'dienst.dart';
 import 'e2e/dm.dart';
 import 'erweiterungen.dart';
 import 'mqtt/transport.dart';
+import 'protokoll.dart';
 import 'push_inhalt.dart';
 import 'speicher.dart';
 import 'store_api.dart';
@@ -80,6 +81,8 @@ class MessengerTeile {
     List<Zustellung> zustellung = const [],
     String kennungVorsilbe = 'app',
     Future<void> Function()? onWiderrufen,
+    bool notfallSelbstWiederholen = true,
+    Future<bool> Function(Gespraech g, Nachricht n)? notfallBekannt,
   }) =>
       MessengerDienst(
         zugang: zugang,
@@ -92,6 +95,8 @@ class MessengerTeile {
         zustellung: zustellung,
         kennungVorsilbe: kennungVorsilbe,
         onWiderrufen: onWiderrufen,
+        notfallSelbstWiederholen: notfallSelbstWiederholen,
+        notfallBekannt: notfallBekannt,
       );
 }
 
@@ -101,10 +106,14 @@ MessengerDienst messengerFuer(
   RosenwegSitzung sitzung, {
   Hinweise hinweise = const StilleHinweise(),
   List<Zustellung> zustellung = const [],
+  bool notfallSelbstWiederholen = true,
+  Future<bool> Function(Gespraech g, Nachricht n)? notfallBekannt,
 }) =>
     MessengerTeile(sitzung.app, geteilt: sitzung.geteiltesTelefon, kontoToken: sitzung.zugang.zugangsToken).dienst(
       hinweise: hinweise,
       zustellung: zustellung,
+      notfallSelbstWiederholen: notfallSelbstWiederholen,
+      notfallBekannt: notfallBekannt,
       onWiderrufen: () async {
         if (!sitzung.geteiltesTelefon) await sitzung.abmelden();
       },

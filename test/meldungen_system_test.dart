@@ -9,6 +9,7 @@ import 'package:rosenweg_messenger_app/messenger/protokoll.dart';
 import 'package:rosenweg_messenger_app/messenger/push_inhalt.dart';
 import 'package:rosenweg_messenger_app/messenger/speicher.dart';
 import 'package:rosenweg_messenger_app/messenger/store_api.dart';
+import 'package:rosenweg_messenger_app/plattform/notfall_android.dart';
 import 'package:rosenweg_messenger_app/plattform/system_hinweise.dart';
 
 Nachricht nachricht(String conv, int id, {String von = '11', String? text = 'Hallo zusammen', Map<String, dynamic>? chiffrat, String? prio}) => Nachricht(
@@ -110,6 +111,24 @@ void main() {
       );
     });
 
+    test('Android: Notfall und Entwarnung gehen an den Alarm in Kotlin, nicht als Meldung', () async {
+      final nativ = _NativAttrappe();
+      final hn = SystemHinweise(
+        app: appAngaben,
+        innen: const StilleHinweise(),
+        vordergrund: () => false,
+        meldung: (_, m) async => gezeigt.add(m),
+        notfallNativ: nativ,
+      );
+      final n = speicher.gespraech(notfallKanal)!;
+      hn.notfall(n, nachricht(notfallKanal, 2, text: 'Feuer'), 'Hans');
+      hn.entwarnung();
+      hn.notfallBestaetigt(notfallKanal);
+      await Future<void>.delayed(Duration.zero);
+      expect(gezeigt, isEmpty);
+      expect(nativ.rufe, ['ausloesen notfall Hans Feuer', 'entwarnung', 'quittiert notfall']);
+    });
+
     test('Meldung nur ausserhalb des Vordergrunds, Notfall immer', () {
       final g = speicher.gespraech('bewohner')!;
       final n = speicher.gespraech(notfallKanal)!;
@@ -127,4 +146,22 @@ void main() {
       expect(ungelesen, 3);
     });
   });
+}
+
+class _NativAttrappe implements NotfallNativ {
+  final rufe = <String>[];
+  @override
+  Future<bool> ausloesen(Gespraech g, Nachricht n, String absender) async {
+    rufe.add('ausloesen ${g.id} $absender ${n.text}');
+    return true;
+  }
+
+  @override
+  Future<void> entwarnung({DateTime? zeit}) async => rufe.add('entwarnung');
+
+  @override
+  Future<void> quittiert(String convId, {String? clientMsgId}) async => rufe.add('quittiert $convId');
+
+  @override
+  Future<bool> istBekannt(Gespraech g, Nachricht n) async => false;
 }

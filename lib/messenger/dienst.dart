@@ -71,6 +71,8 @@ class MessengerDienst extends ChangeNotifier {
     this.kennungVorsilbe = 'app',
     this.onWiderrufen,
     this.notfallWiederholung = const Duration(minutes: 2),
+    this.notfallSelbstWiederholen = true,
+    this.notfallBekannt,
   });
 
   final MessengerZugang zugang;
@@ -92,6 +94,14 @@ class MessengerDienst extends ChangeNotifier {
   /// Notfall-Alarm wiederholen, bis bestaetigt (2 min wie die Erinnerungen
   /// des Servers).
   final Duration notfallWiederholung;
+
+  /// false auf Android: dort wiederholt der Alarm in Kotlin ueber den
+  /// AlarmManager (auch ohne laufende App), nicht dieser Timer.
+  final bool notfallSelbstWiederholen;
+
+  /// Schon bestaetigt oder entwarnt (Android: „Verstanden“ auf dem Vollbild,
+  /// Bestaetigung noch in der Warteschlange)? Dann kein Fenster mehr.
+  final Future<bool> Function(Gespraech g, Nachricht n)? notfallBekannt;
 
   DienstStand stand = DienstStand.start;
 
@@ -330,7 +340,7 @@ class MessengerDienst extends ChangeNotifier {
       _quittieren(g, x);
       // Notfall auch ueber den Verlauf: frisch, fremd, noch nicht bestaetigt
       if (r.neu && x.gemeldet < 2 && DateTime.now().difference(x.zeit) < const Duration(minutes: 10) && x.alarmiert) {
-        _notfallAusloesen(g, x);
+        unawaited(_notfallAusloesen(g, x));
       }
       if (n.zeit.isAfter(g.aktualisiert)) g.aktualisiert = n.zeit;
     }
@@ -464,7 +474,19 @@ class MessengerDienst extends ChangeNotifier {
 
   Future<void> _quittung(String topic, Map<String, dynamic> j) async {
     final q = quittungLive(topic, j);
-    if (q == null || q.userId == eigeneId) return;
+    if (q == null) return;
+    if (q.userId == eigeneId) {
+      // eigene Lesebestaetigung, auch von einem anderen Geraet: der Notfall ist hier erledigt
+      final m = notfall;
+      if (q.gelesen && m != null && m.gespraech.id == q.convId && m.nachricht.clientMsgId == q.clientMsgId) {
+        _notfallTimer?.cancel();
+        notfall = null;
+        m.nachricht.gemeldet = 2;
+        hinweise.notfallBestaetigt(q.convId);
+        notifyListeners();
+      }
+      return;
+    }
     final n = await speicher.finden(q.convId, q.clientMsgId);
     if (n == null || n.senderId != eigeneId) return;
     final r = n.quittung ??= Quittung(von: speicher.gespraech(q.convId)?.andere);
@@ -565,7 +587,7 @@ class MessengerDienst extends ChangeNotifier {
         notfall = null;
         hinweise.entwarnung();
       } else if (x.alarmiert) {
-        _notfallAusloesen(g, x);
+        unawaited(_notfallAusloesen(g, x));
       } else {
         ankuendigung = Meldung(g, x, absender);
         hinweise.ankuendigung(g, x, absender);
@@ -574,11 +596,23 @@ class MessengerDienst extends ChangeNotifier {
     notifyListeners();
   }
 
-  void _notfallAusloesen(Gespraech g, Nachricht n) {
+  Future<void> _notfallAusloesen(Gespraech g, Nachricht n) async {
+    final bekannt = notfallBekannt;
+    if (bekannt != null) {
+      var ja = false;
+      try {
+        ja = await bekannt(g, n);
+      } catch (_) {}
+      if (ja) return;
+    }
     final absender = name(n.senderId);
     notfall = Meldung(g, n, absender);
     hinweise.notfall(g, n, absender);
     _notfallTimer?.cancel();
+    if (!notfallSelbstWiederholen) {
+      notifyListeners();
+      return;
+    }
     _notfallTimer = Timer.periodic(notfallWiederholung, (_) {
       final m = notfall;
       if (m == null) {
@@ -602,6 +636,43 @@ class MessengerDienst extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// „Verstanden“ ausserhalb der App (Android-Vollbild): Lesebestaetigung fuer
+  /// die Nachricht ([clientMsgId] aus MQTT oder [serverId] aus FCM) senden und
+  /// ein offenes Fenster schliessen. true = gesendet oder nichts mehr zu tun;
+  /// false = spaeter nochmals (nicht verbunden).
+  Future<bool> notfallQuittieren(String convId, {String? clientMsgId, int? serverId}) async {
+    if (!transport.verbunden || eigeneId == null) return false;
+    final g = speicher.gespraech(convId);
+    if (g == null) return true; // kein Mitglied mehr
+    Nachricht? n;
+    if (clientMsgId != null) n = await speicher.finden(convId, clientMsgId);
+    if (n == null && serverId != null) {
+      for (final x in speicher.geladen(convId)) {
+        if (x.serverId == serverId) n = x;
+      }
+      if (n == null) {
+        try {
+          final s = await api.verlauf(convId, seit: max(0, serverId - 1), limit: 5);
+          for (final x in s.nachrichten) {
+            if (x.serverId == serverId) n = x;
+          }
+        } catch (e) {
+          Protokoll.schreiben('Messenger: Notfall-Nachricht holen', e);
+          return false;
+        }
+      }
+    }
+    final m = notfall;
+    if (n == null && clientMsgId == null && serverId == null && m != null && m.gespraech.id == convId) n = m.nachricht;
+    if (n == null) return true; // geloescht oder unbekannt: nichts zu bestaetigen
+    if (m != null && m.gespraech.id == convId && (m.nachricht.clientMsgId == n.clientMsgId || clientMsgId == null)) {
+      _notfallTimer?.cancel();
+      notfall = null;
+      notifyListeners();
+    }
+    return _melden(g, n, gelesen: true);
+  }
+
   void ankuendigungGesehen() {
     ankuendigung = null;
     notifyListeners();
@@ -614,16 +685,20 @@ class MessengerDienst extends ChangeNotifier {
   void _quittieren(Gespraech g, Nachricht n) =>
       _melden(g, n, gelesen: _aktiv == g.id && _sichtbar && !n.alarmiert);
 
-  void _melden(Gespraech g, Nachricht n, {required bool gelesen}) {
+  /// true = gemeldet oder nichts zu melden; false = nicht verbunden.
+  bool _melden(Gespraech g, Nachricht n, {required bool gelesen}) {
     final ich = eigeneId;
-    if (ich == null || n.senderId == ich || n.geloescht || n.clientMsgId.startsWith('l_')) return;
+    if (ich == null) return false;
+    if (n.senderId == ich || n.geloescht || n.clientMsgId.startsWith('l_')) return true;
     final stufe = gelesen ? 2 : 1;
-    if (n.gemeldet >= stufe) return;
-    if (!transport.verbunden) return; // ohne Verbindung nichts merken: spaeter nachholen
+    if (n.gemeldet >= stufe) return true;
+    if (!transport.verbunden) return false; // ohne Verbindung nichts merken: spaeter nachholen
     if (transport.senden(Topics.quittung(g.id, ich), quittungsNutzlast(n.clientMsgId, gelesen: gelesen))) {
       n.gemeldet = stufe;
       unawaited(speicher.aendern(g.id, n.clientMsgId, (_) {}));
+      return true;
     }
+    return false;
   }
 
   void _gelesenMelden() {

@@ -12,7 +12,7 @@ Apps laufen unverändert weiter, alle sprechen dieselbe Sprache.
 |---|---|
 | 1a Fundament | Anmeldung, MQTT über WSS, Verlauf, lokale Ablage, Chats, Gruppen/Ankündigungen/Notfall, Häkchen, Reaktionen, Antworten, Bearbeiten, Löschen, Krisenband, Notfall-Alarm |
 | 1b | Ende-zu-Ende-Direktnachrichten (wie `pwa/crypto.js`), Bilder und Dateien bis 25 MB (in DMs verschlüsselt) |
-| 1c | Android: FCM, Vordergrund-Dienst „Auch ohne Internet erreichbar“ (in der Krise automatisch an), Notfall-Wiederholung alle 2 min. Desktop: eigene Verbindung im Hintergrund, Tray mit Zähler, Systemmeldungen, Autostart, nur eine Instanz. iOS: FCM/APNs vorbereitet |
+| 1c | Android: FCM, eigene Verbindung im Vordergrund-Dienst (Einstellung, Krise oder automatisch, wenn FCM nicht geht – Zustellweg der Basis), Notfall-Alarm in Kotlin (Sirene, Vollbild, Wiederholung alle 2 min per AlarmManager, auch ohne laufende App). Desktop: eigene Verbindung im Hintergrund, Tray mit Zähler, Systemmeldungen, Autostart, nur eine Instanz. iOS: FCM/APNs vorbereitet |
 | 2 | SMS/MMS als Standard-SMS-App auf Android, SMS und Rosenweg-Chats in einer Liste |
 
 ## Schichten
@@ -31,10 +31,11 @@ lib/messenger/dienst.dart      MessengerDienst: verbindet alles, ChangeNotifier 
 lib/messenger/aufbau.dart      setzt den Dienst für eine RosenwegSitzung zusammen
 lib/messenger/attrappe.dart    Server/Broker/Store-Attrappe für Tests und Vorführung
 lib/messenger/push_inhalt.dart FCM-Datennachricht → Meldung (Nachricht holen, DM entschlüsseln)
-lib/plattform/                 Systemmeldungen, FCM, Android-Dienst, Infobereich, Start beim Anmelden
+lib/plattform/                 Systemmeldungen, FCM, Android-Dienst, Notfall-Alarm (Kanal), Infobereich, Start beim Anmelden
 lib/seiten/                    Oberfläche (Chats, Gespräch, Meldungen, Einstellungen)
 lib/sms/                       SMS/MMS (Stufe 2): Modell, Kanal zu Android, SmsDienst
 android/.../messenger/sms/     SMS/MMS in Kotlin: Modus, Lesen, Senden, Empfang, Meldungen, geplant
+android/.../messenger/notfall/ Notfall-Alarm in Kotlin: Sirene, Vollbild, Wiederholung, FCM direkt
 ```
 
 Die Seiten kennen nur `MessengerDienst`. Der Dienst kennt nur Schnittstellen
@@ -101,9 +102,10 @@ Dateien öffnen/speichern über die Basis.
 
 `SystemHinweise` umhüllt die Hinweise der offenen App: ist die App nicht im
 Vordergrund, kommt eine Systemmeldung (je Chat eine, Tipp öffnet den Chat).
-Der Notfall meldet sich immer, auf Android als Alarm (eigener Kanal
-`<kennung>.notfall`, Vollbild, Alarm-Ton) und – solange unbestätigt – alle
-2 Minuten wieder (App und Server).
+Der Notfall meldet sich immer; auf Android als Alarm in Kotlin (siehe
+„Notfall-Alarm (Android)“), sonst als Systemmeldung, die die offene App alle
+2 Minuten wiederholt. Der Server erinnert zusätzlich alle 2 Minuten per FCM
+(`notfall-erinnerung`), bis eine Lesebestätigung da ist.
 
 - **FCM** (Android, iOS): `FcmZustellung` meldet das Token nach jeder
   Verbindung an (`POST /api/push/fcm {app, token, deviceId, geraet}`), beim
@@ -113,12 +115,85 @@ Der Notfall meldet sich immer, auf Android als Alarm (eigener Kanal
   `android/app/google-services.json`, wird das Google-Services-Plugin nicht
   angewendet und FCM ist still aus. Der Dienstkonto-Schlüssel liegt nur am
   Server (`/run/secrets/fcm/<paket>.json`).
-- **Auch ohne Internet erreichbar** (Android, Einstellung): Vordergrund-Dienst
-  (`MessengerDienst.kt`, Typ `remoteMessaging`) mit eigener Flutter-Engine
-  (`messengerHintergrund` in main.dart), eigener MQTT-Verbindung (Client-ID
-  `svc…`) und eigenem Ablage-Ordner (`messenger-dienst`). Er meldet nur, wenn
-  die App nicht sichtbar ist. Startet nach Neustart wieder. In der Krise
-  (`sys/crisis`) schaltet die App ihn von selbst ein.
+- **Eigene Verbindung** (Android): Vordergrund-Dienst (`MessengerDienst.kt`,
+  Typ `specialUse`, Begründung in [play-richtlinien.md](play-richtlinien.md))
+  mit eigener Flutter-Engine (`messengerHintergrund` in main.dart), eigener
+  MQTT-Verbindung (Client-ID `svc…`) und eigenem Ablage-Ordner
+  (`messenger-dienst`). Er meldet nur, wenn die App nicht sichtbar ist.
+  **Wann er läuft, entscheidet der Zustellweg der Basis** (rosenweg_basis
+  `Zustellweg`, Regeln im README der Basis, gleich in den Kotlin-Apps):
+  - Einstellung „Auch ohne Internet erreichbar“ (opt-in, wie bisher),
+  - Krise (`sys/crisis`, von der App und vom Dienst gemeldet),
+  - **automatisch**, wenn FCM nicht gehen kann: keine Google-Play-Dienste;
+    FCM-Token nicht zu bekommen oder vom Server abgelehnt (`FcmZustellung`
+    meldet `Zustellweg.fcm(ok)`; Netzfehler zählen nicht); aktives Netz ohne
+    bestätigtes Internet (`NET_CAPABILITY_VALIDATED` fehlt), aber der Broker
+    `mqtt.rosenweg4303.ch:443` antwortet (WLAN Rosenweg in der Krise).
+    Zurück zu FCM, sobald es wieder geht. Entprellt: 30 s bis zur eigenen
+    Verbindung, 3 min zurück. Geprüft bei Netz verfügbar (PendingIntent, auch
+    ohne Prozess), Wechsel von INTERNET/VALIDATED (solange ein Prozess läuft),
+    alle 15 min (ungenauer Wecker), App-Start, Neustart.
+  - Den Dienst startet und stoppt die Basis (Haken: Klassenname
+    `ch.rosenweg4303.messenger.MessengerDienst`), auch nach Neustart. Verbietet
+    Android den Start aus dem Hintergrund (ab 12, ausser Akku-Optimierung aus),
+    fragt eine Meldung „Eigene Verbindung nötig“; ein Tipp startet ihn.
+  - Einstellungen zeigen „Zustellung: FCM“ bzw. „Zustellung: eigene
+    Verbindung“ mit Grund (z. B. „Automatisch (offline)“).
+
+## Notfall-Alarm (Android)
+
+Aus `messages-rosenweg` (`RosenwegNotfall.kt`, `NotfallActivity.kt`)
+übernommen, in `android/.../notfall/`:
+
+| Teil | Kotlin | Inhalt |
+|---|---|---|
+| Alarm | `NotfallAlarm` | Sirene 600–1200 Hz (AudioTrack, `USAGE_ALARM`, 30 s), `lautMachen`/zurück (Alarm-Lautstärke voll, Klingelmodus normal, „Nicht stören“ kurz aus, falls freigegeben), Vibrationsschleife (`USAGE_ALARM`), Bildschirm wecken, Entwarnungs-Zweiklang 660/880 Hz, Kanal `rosenweg_notfall` (`IMPORTANCE_HIGH`, `bypassDnd`, ohne Ton – die Sirene spielt selbst), Meldung `CATEGORY_ALARM`, dauerhaft, Knopf „Verstanden“, Vollbild-Intent nur mit Freigabe (Android 14+, sonst Banner) |
+| Vollbild | `NotfallActivity` | rot, über dem Sperrbildschirm, „Verstanden“; Zurück schliesst nicht |
+| Wiederholung | `NotfallEmpfang` | AlarmManager alle 2 min (genau mit `SCHEDULE_EXACT_ALARM`, sonst `setAndAllowWhileIdle`), höchstens 60 min; Zustand in SharedPreferences (`messenger_notfall`), überlebt das Prozess-Ende. Ersetzt auf Android den Dart-Timer (`notfallSelbstWiederholen: false`) |
+| Neustart | `NotfallStart` | BOOT_COMPLETED/MY_PACKAGE_REPLACED: offenen Alarm wieder einplanen, liegengebliebene Bestätigungen senden; nimmt nur diese zwei Aktionen |
+| Sirene-Dienst | `NotfallSirene` | Vordergrund-Dienst `mediaPlayback`, solange die Sirene spielt (Prozess nicht einfrieren) |
+| FCM | `NotfallFcm` | eigener Empfänger für `com.google.android.c2dm.intent.RECEIVE` neben firebase_messaging, `permission="com.google.android.c2dm.permission.SEND"` (nur Google Play darf senden): `notfall=1` oder `notfall-erinnerung` → Alarm; `notfall=0` im Kanal `notfall` → Entwarnung. **Ohne Dart-Isolate** |
+| Kanal | `NotfallKanal` | `ch.rosenweg4303.messenger/notfall` in allen Engines (Dart: `lib/plattform/notfall_android.dart`) |
+
+**Wege.** FCM löst in Kotlin aus; die offene App und der Vordergrund-Dienst
+melden Notfälle aus MQTT über `SystemHinweise(notfallNativ: NotfallAndroid())`.
+Kotlin fasst beides zusammen: FCM kennt nur die Server-ID, MQTT nur die
+`clientMsgId`; ein offener Alarm im selben Gespräch nimmt die zweite Kennung
+auf, statt neu zu alarmieren (neu laut nur bei einer wirklich neuen Nachricht
+nach > 60 s). Schon alarmierte, bestätigte oder entwarnte Kennungen lösen 24 h
+lang nie wieder aus; Server-Erinnerungen bei offenem Alarm ändern nichts (die
+Wiederholung macht der Wecker). Den Text eines FCM-Alarms holt eine kurze
+Engine ohne Fenster (`notfallHintergrund` in main.dart, `pushAuswerten`), sonst
+bringt ihn MQTT.
+
+**Entwarnung** (nur Kanal `notfall`) beendet Sirene, Meldung und Vollbild und
+spielt den sanften Ton – aber nur, wenn sie nicht älter ist als der offene
+Alarm (spät zugestellt). FCM-Entwarnung gegen einen MQTT-Alarm: höchstens 15 s
+Spiel für Uhren, ohne Zeit gar nicht.
+
+**„Verstanden“ = Lesebestätigung** (wie bisher, der Server erinnert bis dahin).
+Entscheid: **Warteschlange + Senden über Dart**, keine zweite MQTT-Umsetzung in
+Kotlin.
+1. Kotlin stellt alles ab und legt `{convId, clientMsgId?, serverId?}` in die
+   Warteschlange (SharedPreferences, 24 h).
+2. Läuft eine Engine mit MessengerDienst (App oder Vordergrund-Dienst,
+   `NotfallBruecke`), sendet sie sofort (`MessengerDienst.notfallQuittieren`,
+   derselbe Weg wie das Fenster in der App: `receipt/<conv>/<uid>` `read`).
+3. Sonst startet Kotlin die kurze Engine `notfallHintergrund`: sie holt das
+   Messenger-Token, verbindet mit eigener Client-ID `ntf_<geraet>`, sendet und
+   trennt (höchstens 90 s).
+4. Was nicht hinausgeht (kein Netz), bleibt in der Warteschlange und geht beim
+   nächsten Verbinden einer Engine bzw. nach einem Neustart hinaus.
+
+**Anderes eigenes Gerät bestätigt:** Die eigene Lesebestätigung kommt über
+`receipt/<conv>/#` zurück; der MessengerDienst beendet dann den Notfall und
+Kotlin den Alarm (wie `gelesenErkannt` im Fork). Das geht nur, solange die App
+oder der Vordergrund-Dienst verbunden ist; sonst hören die Erinnerungen des
+Servers auf, aber der Wecker hier klingelt bis zu 60 min weiter (siehe Offen).
+
+**Freigaben** (Einstellungen → „Notfall-Alarm“): Meldungen, „Nicht stören“
+durchbrechen, Vollbild (Android 14+), genaue Wecker – je mit Tipp in die
+Systemeinstellung. Ohne Freigabe geht der Alarm schwächer weiter.
 - **Computer**: Infobereich und Start beim Anmelden über `DesktopMeldungen`
   der Basis (beim ersten Start an). Fenster schliessen = verstecken, die
   Verbindung bleibt offen; Ungelesen als Hinweistext (macOS/Linux auch als
@@ -206,6 +281,15 @@ und das Lock muss zu Flutter 3.47.5 passen. Gehört die Ablage einer anderen
 Person (`userId`), wird sie geleert. Im Web bleibt alles nur im Speicher.
 
 ## Offen / Server
+
+- Notfall (Android): Bestätigt ein anderes eigenes Gerät, während hier weder
+  App noch Vordergrund-Dienst laufen, klingelt der Wecker weiter (bis 60 min
+  oder bis „Verstanden“); der Server hat keine Abfrage „habe ich gelesen“.
+- Notfall (Android): Ohne Freigabe für Vordergrund-Dienste aus dem Hintergrund
+  (Wecker ungenau, Android 14+) kann Android den Prozess während der Sirene
+  einfrieren; das Vollbild hält ihn sonst am Leben.
+- Zustellweg: „Kein FCM-Schlüssel am Server“ (503) ist für die App nicht von
+  „Server nicht erreichbar“ zu unterscheiden und schaltet deshalb nicht um.
 
 - Rosenweg Gerät muss `messenger_konto` auch für `ch.rosenweg4303.messenger`
   beantworten (bisher nur `ch.rosenweg4303.messages`).

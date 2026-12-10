@@ -14,6 +14,7 @@ import '../messenger/erweiterungen.dart';
 import '../messenger/protokoll.dart';
 import '../messenger/push_inhalt.dart';
 import 'meldung_system.dart';
+import 'notfall_android.dart';
 
 class SystemHinweise implements Hinweise {
   SystemHinweise({
@@ -23,6 +24,7 @@ class SystemHinweise implements Hinweise {
     this.beiKrise,
     this.beiUngelesen,
     this.meldung = meldungZeigen,
+    this.notfallNativ,
   });
 
   final RosenwegApp app;
@@ -35,6 +37,9 @@ class SystemHinweise implements Hinweise {
 
   /// Zum Testen ersetzbar.
   final Future<void> Function(RosenwegApp app, PushMeldung m) meldung;
+
+  /// Android: Alarm in Kotlin (Sirene, Vollbild, Wiederholung) statt Systemmeldung.
+  final NotfallNativ? notfallNativ;
 
   static String _kurz(String s, int n) => s.length <= n ? s : '${s.substring(0, n - 1)}…';
 
@@ -59,6 +64,14 @@ class SystemHinweise implements Hinweise {
   @override
   void notfall(Gespraech g, Nachricht n, String absender) {
     innen.notfall(g, n, absender);
+    final nativ = notfallNativ;
+    if (nativ != null) {
+      unawaited(nativ.ausloesen(g, n, absender).catchError((Object e) {
+        Protokoll.schreiben('Notfall-Alarm', e);
+        return false;
+      }));
+      return;
+    }
     // immer, auch im Vordergrund: auf dem Sperrbildschirm und im Verlauf sichtbar
     _zeigen(PushMeldung(convId: g.id, titel: _kurz('🚨 NOTFALL · $absender', 80), text: _kurz(n.vorschau, 140), notfall: true));
   }
@@ -66,6 +79,11 @@ class SystemHinweise implements Hinweise {
   @override
   void entwarnung() {
     innen.entwarnung();
+    final nativ = notfallNativ;
+    if (nativ != null) {
+      unawaited(nativ.entwarnung().catchError((Object e) => Protokoll.schreiben('Entwarnung', e)));
+      return;
+    }
     _zeigen(const PushMeldung(convId: notfallKanal, titel: 'Entwarnung', text: 'Der Notfall ist aufgehoben.', entwarnung: true));
   }
 
@@ -73,6 +91,7 @@ class SystemHinweise implements Hinweise {
   void notfallBestaetigt(String convId) {
     innen.notfallBestaetigt(convId);
     unawaited(meldungWeg(convId));
+    unawaited(notfallNativ?.quittiert(convId));
   }
 
   @override

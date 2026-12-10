@@ -1,14 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-/// "Auch ohne Internet erreichbar" (Android): Vordergrund-Dienst, der im WLAN
-/// Rosenweg die MQTT-Verbindung haelt, auch bei geschlossener App
-/// (android/.../MessengerDienst.kt). Ohne Internet kommt kein FCM an – dann ist
-/// das der einzige Weg. In der Krise (`sys/crisis`) schaltet die App ihn von
-/// selbst ein und danach wieder aus (wenn die Person ihn nicht selbst will).
+/// Eigene Verbindung (Android): Vordergrund-Dienst, der die MQTT-Verbindung zum
+/// Broker der Anlage haelt, auch bei geschlossener App
+/// (android/.../MessengerDienst.kt). Wann er laeuft, entscheidet der
+/// Zustellweg der Basis (rosenweg_basis `Zustellweg`, README "Zustellweg"):
+///
+///  - die Person will ihn (Einstellung „Auch ohne Internet erreichbar“, opt-in),
+///  - Krise (`sys/crisis`),
+///  - automatisch, wenn FCM nicht geht: keine Google-Play-Dienste, FCM-Token
+///    nicht zu bekommen oder am Server nicht anzumelden, Netz ohne Internet bei
+///    erreichbarem Broker (WLAN Rosenweg in der Krise). Zurueck zu FCM, sobald
+///    es wieder geht (entprellt).
 library;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:rosenweg_basis/rosenweg_basis.dart' show AppSpeicher, Protokoll;
+import 'package:rosenweg_basis/rosenweg_basis.dart' show AppSpeicher, Protokoll, Zustellweg;
 
 class AndroidDienst {
   AndroidDienst._();
@@ -16,48 +22,39 @@ class AndroidDienst {
   static const kanal = MethodChannel('ch.rosenweg4303.messenger/dienst');
   static const _schluessel = 'ohne_internet';
 
+  /// Voller Klassenname des Dienstes (Haken fuer den Zustellweg).
+  static const dienstKlasse = 'ch.rosenweg4303.messenger.MessengerDienst';
+
   static bool get moeglich => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
-  /// Die Person will ihn (Einstellung); die Krise schaltet zusaetzlich ein.
+  /// Die Person will ihn (Einstellung); Krise und Zustellweg schalten zusaetzlich ein.
   static final gewuenscht = ValueNotifier<bool>(false);
-  static bool _krise = false;
-  static bool _geteilt = false;
-  static bool _laeuft = false;
-  static bool get laeuft => _laeuft;
+
+  /// Laeuft der Dienst (eigene Verbindung) gerade? Dann meldet er, nicht die App.
+  static bool get laeuft => Zustellweg.stand.value.laeuft;
 
   static Future<void> laden({required bool geteilt}) async {
-    _geteilt = geteilt;
     if (!moeglich) return;
     final s = await AppSpeicher.app('einstellungen');
     gewuenscht.value = await s.lesen(_schluessel) == true;
-    await _abgleichen();
+    await _rufen('geteilt', {'geteilt': geteilt});
+    await Zustellweg.einrichten(dienst: dienstKlasse);
+    await Zustellweg.wunsch(gewuenscht.value);
   }
 
   static Future<void> setzen(bool an) async {
     gewuenscht.value = an;
     final s = await AppSpeicher.app('einstellungen');
     await s.schreiben(_schluessel, an);
-    await _abgleichen();
+    await Zustellweg.wunsch(an);
   }
 
-  static Future<void> krise(bool aktiv) async {
-    _krise = aktiv;
-    await _abgleichen();
-  }
+  static Future<void> krise(bool aktiv) => Zustellweg.krise(aktiv);
 
-  /// Abmelden: aus, auch in der Krise.
+  /// Abmelden: aus, auch in der Krise, nichts mehr automatisch.
   static Future<void> aus() async {
-    _krise = false;
     gewuenscht.value = false;
-    await _rufen('stoppen');
-    _laeuft = false;
-  }
-
-  static Future<void> _abgleichen() async {
-    if (!moeglich) return;
-    final soll = gewuenscht.value || _krise;
-    if (soll == _laeuft) return;
-    _laeuft = soll ? await _rufen('starten', {'geteilt': _geteilt}) == true : !(await _rufen('stoppen') == true);
+    await Zustellweg.abmelden();
   }
 
   static Future<Object?> _rufen(String m, [Object? a]) async {
@@ -70,9 +67,6 @@ class AndroidDienst {
     }
   }
 
-  /// Laeuft der Dienst schon (z. B. nach Neustart des Telefons)?
-  static Future<void> stand() async {
-    final r = await _rufen('laeuft');
-    _laeuft = r == true;
-  }
+  /// Stand des Zustellwegs holen (z. B. nach Neustart des Telefons).
+  static Future<void> stand() => Zustellweg.abfragen();
 }

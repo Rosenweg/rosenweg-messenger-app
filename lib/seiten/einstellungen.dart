@@ -10,6 +10,7 @@ import '../messenger/e2e/dm.dart';
 import '../messenger/erweiterungen.dart';
 import '../messenger/protokoll.dart';
 import '../plattform/android_dienst.dart';
+import '../plattform/notfall_android.dart';
 
 /// Einstellungen der App (im [AppSpeicher], nicht geheim).
 class MessengerEinstellungen extends ChangeNotifier {
@@ -129,7 +130,9 @@ List<Widget> messengerEinstellungen(MessengerEinstellungen e, MessengerDienst d)
         EinstellungsAbschnitt(
           titel: 'Erreichbarkeit',
           symbol: Icons.wifi_tethering,
-          erklaerung: 'Meldungen kommen auch bei geschlossener App. Ein Notfall meldet sich alle 2 Minuten, bis du ihn bestätigst.',
+          erklaerung: 'Meldungen kommen auch bei geschlossener App, normal über Google (FCM). Geht das nicht '
+              '(keine Google-Dienste, kein Internet im WLAN Rosenweg), wechselt der Messenger von selbst auf die eigene '
+              'Verbindung und zurück, sobald es wieder geht.',
           zeilen: [
             if (AndroidDienst.moeglich)
               ValueListenableBuilder<bool>(
@@ -137,15 +140,33 @@ List<Widget> messengerEinstellungen(MessengerEinstellungen e, MessengerDienst d)
                 builder: (_, an, _) => EinstellungsSchalter(
                   key: const Key('ohne-internet'),
                   titel: 'Auch ohne Internet erreichbar',
-                  untertitel: 'Hält im WLAN Rosenweg eine eigene Verbindung offen (dauerhafte Meldung, etwas mehr Akku). '
-                      'Sonst kommen Meldungen über Google (FCM). Im Notfall-/Offline-Modus schaltet es sich von selbst ein.',
+                  untertitel: 'Hält immer eine eigene Verbindung offen (dauerhafte Meldung, etwas mehr Akku). '
+                      'Ohne diese Einstellung nur, wenn Google-Meldungen nicht gehen oder im Krisenmodus.',
                   wert: an,
                   onChanged: AndroidDienst.setzen,
                 ),
               ),
+            if (AndroidDienst.moeglich)
+              ValueListenableBuilder<ZustellStand>(
+                valueListenable: Zustellweg.stand,
+                builder: (_, z, _) => EinstellungsWert(
+                  key: const Key('zustellung'),
+                  titel: z.eigen ? 'Zustellung: eigene Verbindung' : 'Zustellung: FCM',
+                  wert: _zustellText(z),
+                ),
+              ),
+            if (AndroidDienst.moeglich)
+              EinstellungsLink(
+                titel: 'Akku-Optimierung',
+                untertitel: 'Für den Wechsel auf die eigene Verbindung bei geschlossener App: den Messenger '
+                    'in der Liste auf „Nicht optimieren“ stellen. Sonst fragt eine Meldung nach.',
+                symbol: Icons.battery_saver_outlined,
+                onTap: () => unawaited(NotfallAndroid.rechtOeffnen('akku')),
+              ),
             if (DesktopMeldungen.aktuell != null) const DesktopMeldungenSchalter(),
           ],
         ),
+      if (NotfallAndroid.moeglich) const NotfallFreigaben(),
       ListenableBuilder(
         listenable: d,
         builder: (_, _) => EinstellungsAbschnitt(
@@ -171,6 +192,88 @@ List<Widget> messengerEinstellungen(MessengerEinstellungen e, MessengerDienst d)
         ),
       ),
     ];
+
+String _zustellText(ZustellStand z) {
+  if (!z.eigen) return 'Meldungen kommen über Google (FCM).';
+  final g = switch (z.grund) {
+    ZustellGrund.wunsch => 'Eingeschaltet („Auch ohne Internet erreichbar“).',
+    ZustellGrund.krise => 'Krisenmodus der Anlage.',
+    ZustellGrund.keinePlayDienste => 'Automatisch: keine Google-Dienste auf diesem Gerät.',
+    ZustellGrund.fcmFehlt => 'Automatisch: Meldungen über Google gehen gerade nicht.',
+    ZustellGrund.ohneInternet => 'Automatisch (offline): kein Internet, aber das WLAN Rosenweg ist da.',
+    null => 'Eingeschaltet.',
+  };
+  return z.laeuft ? g : '$g Startet gleich …';
+}
+
+/// Freigaben fuer den Notfall-Alarm (Android): je Zeile erteilt oder ein Tipp
+/// in die Systemeinstellungen. Ohne Freigabe geht der Alarm trotzdem, nur
+/// schwaecher (Banner statt Vollbild, ungenaue Wiederholung, still bei „Nicht stören“).
+class NotfallFreigaben extends StatefulWidget {
+  const NotfallFreigaben({super.key});
+
+  @override
+  State<NotfallFreigaben> createState() => _NotfallFreigabenState();
+}
+
+class _NotfallFreigabenState extends State<NotfallFreigaben> with WidgetsBindingObserver {
+  Map<String, bool> _r = const {};
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    unawaited(_laden());
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  // zurueck aus den Systemeinstellungen: neu lesen
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState s) {
+    if (s == AppLifecycleState.resumed) unawaited(_laden());
+  }
+
+  Future<void> _laden() async {
+    final r = await NotfallAndroid.rechte();
+    if (mounted) setState(() => _r = r);
+  }
+
+  Widget _zeile(String recht, String titel, String erteilt, String fehlt, IconData symbol) {
+    final ok = _r[recht];
+    return EinstellungsLink(
+      key: Key('notfall-$recht'),
+      titel: titel,
+      untertitel: ok == null ? '…' : (ok ? '✓ $erteilt' : fehlt),
+      symbol: ok == true ? Icons.check_circle_outline : symbol,
+      onTap: () => unawaited(NotfallAndroid.rechtOeffnen(recht)),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => EinstellungsAbschnitt(
+        titel: 'Notfall-Alarm',
+        symbol: Icons.emergency_outlined,
+        erklaerung: 'Ein Notfall klingelt mit Sirene und rotem Bildschirm, auch bei geschlossener App, '
+            'und alle 2 Minuten wieder, bis du „Verstanden“ tippst (höchstens 1 Stunde). '
+            'Damit das zuverlässig geht, braucht der Messenger diese Freigaben:',
+        zeilen: [
+          _zeile('meldungen', 'Meldungen', 'Erlaubt.', 'Aus – ohne Meldungen kein Alarm. Tippen zum Einschalten.',
+              Icons.notifications_off_outlined),
+          _zeile('nichtStoeren', '„Nicht stören“ durchbrechen', 'Erlaubt: der Alarm klingt auch bei „Nicht stören“ und lautlos.',
+              'Nicht erlaubt: bei „Nicht stören“ bleibt die Sirene evtl. still. Tippen und den Messenger freigeben.',
+              Icons.do_not_disturb_on_outlined),
+          _zeile('vollbild', 'Alarm auf dem ganzen Bildschirm', 'Erlaubt: roter Bildschirm auch auf dem Sperrbildschirm.',
+              'Nicht erlaubt (Android 14+): nur ein Banner oben. Tippen und erlauben.', Icons.fullscreen),
+          _zeile('wecker', 'Genaue Wecker', 'Erlaubt: die Wiederholung kommt pünktlich alle 2 Minuten.',
+              'Nicht erlaubt: die Wiederholung kann sich im Ruhezustand verspäten. Tippen und erlauben.', Icons.alarm_off_outlined),
+        ],
+      );
+}
 
 String verbindungsText(MessengerDienst d) => switch (d.stand) {
       DienstStand.start || DienstStand.verbinde => 'Verbinde …',
