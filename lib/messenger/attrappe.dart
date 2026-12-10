@@ -8,7 +8,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:rosenweg_basis/rosenweg_basis.dart' show ApiFehler, mqttThemaPasst;
+import 'package:rosenweg_basis/rosenweg_basis.dart' show ApiFehler, KeineBerechtigung, mqttThemaPasst;
 
 import 'e2e/krypto.dart';
 
@@ -25,11 +25,11 @@ String attrappenJwt(Map<String, Object?> inhalt) {
 
 /// Der "Server": Gespraeche, Nachrichten, Bestaetigungen, Verzeichnis.
 class AttrappeServer {
-  AttrappeServer({this.ich = '7', this.antwortVerzoegerung = const Duration(seconds: 1)}) {
+  AttrappeServer({this.ich = '7', this.antwortVerzoegerung = const Duration(seconds: 1), this.istAdmin = false}) {
     final jetzt = DateTime.now();
     gespraeche.addAll([
-      {'id': 'notfall', 'kind': 'bcast', 'title': 'Notfall', 'topic_prefix': 'bcast/notfall', 'role': 'member', 'member_count': 40},
-      {'id': 'allgemein', 'kind': 'bcast', 'title': 'Ankündigungen', 'topic_prefix': 'bcast/allgemein', 'role': 'member', 'member_count': 40},
+      {'id': 'notfall', 'kind': 'bcast', 'title': 'Notfall', 'topic_prefix': 'bcast/notfall', 'role': 'member', 'member_count': 4},
+      {'id': 'allgemein', 'kind': 'bcast', 'title': 'Ankündigungen', 'topic_prefix': 'bcast/allgemein', 'role': 'member', 'member_count': 4},
       {'id': 'bewohner', 'kind': 'group', 'title': 'Bewohner', 'topic_prefix': 'group/bewohner', 'role': 'member', 'member_count': 4},
       {'id': 'grp-velokeller', 'kind': 'group', 'title': 'Velokeller', 'topic_prefix': 'group/grp-velokeller', 'role': 'admin', 'member_count': 3},
       {
@@ -42,6 +42,13 @@ class AttrappeServer {
         'metadata': {'participants': [ich, '12']},
       },
     ]);
+    // Mitglieder je Gespraech (conversation_members), passend zu member_count
+    for (final k in ['notfall', 'allgemein']) {
+      mitgliedschaft[k] = {ich: 'member', '11': 'publisher', '12': 'member', '13': 'member'};
+    }
+    mitgliedschaft['bewohner'] = {ich: 'member', '11': 'admin', '12': 'member', '13': 'member'};
+    mitgliedschaft['grp-velokeller'] = {ich: 'admin', '13': 'member', '11': 'readonly'};
+    mitgliedschaft['dm-0123456789abcdef0123'] = {ich: 'member', '12': 'member'};
     void n(String conv, String von, String text, Duration vor, {String? prio}) => _ablegen(conv, {
           'senderId': von,
           'clientMsgId': 'c_${jetzt.subtract(vor).millisecondsSinceEpoch}_attr${verlauf.length}',
@@ -60,6 +67,12 @@ class AttrappeServer {
   }
 
   final String ich;
+
+  /// Die eigene Person ist Admin des Servers (verwaltet jedes Gespraech).
+  final bool istAdmin;
+
+  /// Mitglieder je Gespraech: convId → userId → Rolle.
+  final mitgliedschaft = <String, Map<String, String>>{};
 
   /// Nach so langer Zeit bestaetigen die anderen eigene Nachrichten
   /// (zugestellt, dann gelesen). null = nie.
@@ -266,8 +279,78 @@ class AttrappeStore implements StoreApi {
         'metadata': {'participants': [s.ich, ...mitglieder]},
       };
       s.gespraeche.add(g);
+      s.mitgliedschaft[id] = {s.ich: art == 'group' ? 'admin' : 'member', for (final m in mitglieder) m: 'member'};
     }
     return Gespraech.ausJson(Map.of(g));
+  }
+
+  // ── Gruppenverwaltung wie message-store (isConvAdmin: Rolle admin oder Server-Admin) ──
+
+  Map<String, dynamic> _gespraech(String convId) {
+    final g = s.gespraeche.where((g) => g['id'] == convId).firstOrNull;
+    if (g == null) throw ApiFehler(404, 'not found');
+    return g;
+  }
+
+  void _nurAdmin(String convId) {
+    if (!s.istAdmin && s.mitgliedschaft[convId]?[s.ich] != 'admin') throw KeineBerechtigung('admin only');
+  }
+
+  void _zaehlen(String convId) => _gespraech(convId)['member_count'] = s.mitgliedschaft[convId]?.length ?? 0;
+
+  @override
+  Future<List<Mitglied>> mitglieder(String convId) async {
+    aufrufe.add('mitglieder $convId');
+    final m = s.mitgliedschaft[convId];
+    if (m == null || (!m.containsKey(s.ich) && !s.istAdmin)) throw KeineBerechtigung('not a member');
+    return [for (final e in m.entries) Mitglied(userId: e.key, rolle: e.value)];
+  }
+
+  @override
+  Future<void> umbenennen(String convId, String titel) async {
+    aufrufe.add('umbenennen $convId $titel');
+    if (titel.trim().isEmpty) throw ApiFehler(400, 'title required');
+    _nurAdmin(convId);
+    _gespraech(convId)['title'] = titel.trim();
+  }
+
+  @override
+  Future<void> gruppenBildSetzen(String convId, String? dataUrl) async {
+    aufrufe.add('gruppenbild $convId ${dataUrl == null ? 'weg' : 'neu'}');
+    if (dataUrl != null && dataUrl.length > 400000) throw ApiFehler(400, 'avatar too large');
+    _nurAdmin(convId);
+    final g = _gespraech(convId);
+    g['metadata'] = {...?(g['metadata'] as Map?)?.cast<String, dynamic>(), 'avatar': dataUrl};
+  }
+
+  @override
+  Future<void> mitgliederHinzufuegen(String convId, List<String> userIds) async {
+    aufrufe.add('hinzufuegen $convId ${userIds.join(',')}');
+    _nurAdmin(convId);
+    final m = s.mitgliedschaft[convId] ??= {};
+    for (final u in userIds) {
+      m.putIfAbsent(u, () => 'member');
+    }
+    _zaehlen(convId);
+  }
+
+  @override
+  Future<void> mitgliedEntfernen(String convId, String userId) async {
+    aufrufe.add('entfernen $convId $userId');
+    _nurAdmin(convId);
+    s.mitgliedschaft[convId]?.remove(userId);
+    _zaehlen(convId);
+  }
+
+  @override
+  Future<void> rolleSetzen(String convId, String userId, String rolle) async {
+    aufrufe.add('rolle $convId $userId $rolle');
+    if (!gruppenRollen.contains(rolle)) throw ApiFehler(400, 'invalid role');
+    _nurAdmin(convId);
+    final m = s.mitgliedschaft[convId];
+    if (m == null || !m.containsKey(userId)) throw ApiFehler(404, 'not a member');
+    m[userId] = rolle;
+    if (userId == s.ich) _gespraech(convId)['role'] = rolle;
   }
 
   @override

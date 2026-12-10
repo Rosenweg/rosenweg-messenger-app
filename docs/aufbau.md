@@ -273,6 +273,32 @@ erneut senden, Meldung „nicht gesendet“.
 - Noch nicht auf einem geteilten Telefon mit SIM ausprobiert (nur Build und
   Tests mit Fake-Kanal).
 
+## Gruppen-Info und Kontakt
+
+Tipp auf den Kopf eines Chats (`_Kopf` in `lib/seiten/gespraech.dart`) öffnet
+`lib/seiten/gruppen_info.dart` (Issue #15, Punkt 1, Entscheid Stefan 10.12.2026),
+wie `openGroupInfo`/`openContactInfo` der PWA:
+
+| PWA / Server | App |
+|---|---|
+| `GET /api/conversations/:id/members` → `{members:[{userId, role}]}` | `StoreApi.mitglieder`, `Mitglied` |
+| `PATCH /api/conversations/:id {title}` / `{avatar}` (data:-URL ≤ 400 000 Zeichen, `null` = weg) | `umbenennen`, `gruppenBildSetzen` |
+| `POST …/members {userIds}`, `DELETE …/members/:userId` | `mitgliederHinzufuegen`, `mitgliedEntfernen` |
+| `POST …/members/:userId/role {role}` (`admin`/`member`/`readonly`) | `rolleSetzen` |
+
+- **Gruppe:** Bild, Titel, Mitgliederzahl, Mitglieder mit Rolle (Admin, Mitglied,
+  Nur-Lesen; eigene Person „(du)“). Verwalten darf, wer in der Gruppe `admin` ist
+  oder Admin des Servers (`isConvAdmin`): Personen aus `/api/directory`
+  hinzufügen, entfernen (mit Bestätigung), Rolle ändern, umbenennen, Gruppenbild
+  (256 px über `fotoAufnehmen` der Basis) setzen oder entfernen. Danach lädt
+  `MessengerDienst` die Chatliste neu (Titel, Bild, Zahl im Kopf).
+- **Kanäle** (Ankündigungen, Notfall): nur lesend. Der Server erlaubt Admins die
+  Verwaltung zwar, führt Mitglieder und `publisher`/`member` aber bei jedem Token
+  aus den Rosenweg-Gruppen nach; Änderungen von Hand hielten nicht.
+- **Direktnachricht:** Kontakt mit Name, Rosenweg-Nr. (`stweg`), online/zuletzt
+  online und dem Hinweis Ende-zu-Ende verschlüsselt.
+- Die Attrappe bildet die Endpunkte samt Rechten nach (`AttrappeServer.mitgliedschaft`).
+
 ## Lokale Ablage
 
 JSON-Dateien je Gespräch (höchstens 2000 Nachrichten), atomar geschrieben,
@@ -302,5 +328,8 @@ Person (`userId`), wird sie geleert. Im Web bleibt alles nur im Speicher.
 - Web: keine Meldungen bei geschlossenem Tab (FCM-Web-Push fehlt).
 - Bilder aus der Zwischenablage einfügen (PWA: Einfügen) fehlt: dafür bräuchte es
   ein weiteres Paket (Zwischenablage mit Bildern).
+- Handy: Der Titel oben (AppBar der Detailseite aus `RosenwegMasterDetail`)
+  bleibt nach dem Umbenennen bis zum nächsten Öffnen der alte; `detailTitel`
+  der Basis ist ein fester Text. Liste und Kopf zeigen den neuen Namen sofort.
 - Die Geräteliste der PWA mit „Verlauf übertragen“ von Hand fehlt; der
   automatische Abgleich deckt denselben Weg ab.

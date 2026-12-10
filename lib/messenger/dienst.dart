@@ -952,6 +952,61 @@ class MessengerDienst extends ChangeNotifier {
     }
   }
 
+  // ── Gruppen-Info (wie PWA openGroupInfo / Kotlin RosenwegGruppeActivity) ──
+
+  /// Mitglieder eines Gespraechs (jedes Mitglied darf die Liste sehen).
+  Future<List<Mitglied>> mitglieder(String convId) => api.mitglieder(convId);
+
+  /// Darf die eigene Person diese Gruppe verwalten? Wie isConvAdmin im
+  /// message-store: Rolle admin (im Gespraech oder in der frisch geladenen
+  /// [liste]) oder Admin des Servers. Kanaele (Ankuendigungen, Notfall) nie:
+  /// ihre Mitglieder fuehrt der Server bei jedem Token aus den Rosenweg-Gruppen
+  /// nach, Aenderungen von Hand hielten nicht.
+  bool darfVerwalten(Gespraech g, [List<Mitglied>? liste]) {
+    if (!g.istGruppe) return false;
+    if (istAdmin || g.rolle == 'admin') return true;
+    final ich = eigeneId;
+    return liste?.any((m) => m.userId == ich && m.rolle == 'admin') ?? false;
+  }
+
+  Future<void> umbenennen(String convId, String titel) async {
+    await api.umbenennen(convId, titel.trim());
+    await _gespraecheAktualisieren();
+  }
+
+  Future<void> gruppenBildSetzen(String convId, String? dataUrl) async {
+    await api.gruppenBildSetzen(convId, dataUrl);
+    await _gespraecheAktualisieren();
+  }
+
+  Future<void> mitgliederHinzufuegen(String convId, List<String> userIds) async {
+    if (userIds.isEmpty) return;
+    await api.mitgliederHinzufuegen(convId, userIds);
+    await _gespraecheAktualisieren();
+  }
+
+  Future<void> mitgliedEntfernen(String convId, String userId) async {
+    await api.mitgliedEntfernen(convId, userId);
+    await _gespraecheAktualisieren();
+  }
+
+  Future<void> rolleSetzen(String convId, String userId, String rolle) async {
+    await api.rolleSetzen(convId, userId, rolle);
+    await _gespraecheAktualisieren();
+  }
+
+  /// Chatliste neu (Titel, Bild, Mitgliederzahl, eigene Rolle). Fehler nur
+  /// ins Protokoll: die Aenderung selbst hat geklappt, das control-Ereignis
+  /// des Servers holt die Liste sonst nach.
+  Future<void> _gespraecheAktualisieren() async {
+    try {
+      speicher.gespraecheSetzen(await api.gespraeche());
+      notifyListeners();
+    } catch (e) {
+      Protokoll.schreiben('Messenger: Gespraeche neu', e);
+    }
+  }
+
   DateTime? _tippZuletzt;
 
   /// Tippen melden (gedrosselt auf 3 s; nicht in Kanaelen ohne Schreibrecht).

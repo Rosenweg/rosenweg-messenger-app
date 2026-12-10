@@ -70,7 +70,11 @@ class _ChatsSeiteState extends State<ChatsSeite> {
       unawaited(smsGespraechSeite(context, widget.sms!, smsThread(id)!));
     } else {
       unawaited(nav.push(MaterialPageRoute<void>(
-        builder: (c) => Scaffold(appBar: AppBar(title: Text(_titel(id))), body: GespraechsAnsicht(dienst: dienst, convId: id)),
+        builder: (c) => Scaffold(
+          // Titel folgt dem Dienst (Gruppe umbenannt)
+          appBar: AppBar(title: ListenableBuilder(listenable: dienst, builder: (_, _) => Text(_titel(id)))),
+          body: GespraechsAnsicht(dienst: dienst, convId: id),
+        ),
       )));
     }
   }
@@ -274,6 +278,9 @@ class GespraechsBild extends StatelessWidget {
   Widget build(BuildContext context) {
     final g = gespraech;
     final f = Theme.of(context).colorScheme;
+    // eigenes Gruppenbild (metadata.avatar) bzw. Bild der Person einer DM
+    final bild = datenBild(g.istDm ? dienst.speicher.personen[g.partner(dienst.eigeneId ?? '')]?.avatar : g.metadata['avatar']);
+    if (bild != null) return CircleAvatar(radius: radius, backgroundImage: bild);
     if (g.istNotfallKanal) {
       return CircleAvatar(radius: radius, backgroundColor: const Color(0xFFB91C1C), child: const Icon(Icons.warning_amber_rounded, color: Colors.white));
     }
@@ -285,6 +292,44 @@ class GespraechsBild extends StatelessWidget {
     }
     final name = dienst.titel(g);
     return CircleAvatar(radius: radius, backgroundColor: farbeFuer(name), child: Text(initialen(name), style: const TextStyle(color: Colors.white)));
+  }
+}
+
+/// Bild aus einer data:-URL (Gruppenbild, Personenbild); null = keins oder unlesbar.
+/// Gemerkt je URL, damit das Bild beim Neuzeichnen nicht neu dekodiert wird.
+ImageProvider? datenBild(Object? dataUrl) {
+  if (dataUrl is! String || !dataUrl.startsWith('data:image/')) return null;
+  final schon = _datenBilder.remove(dataUrl);
+  if (schon != null) return _datenBilder[dataUrl] = schon;
+  MemoryImage? neu;
+  try {
+    final b = UriData.parse(dataUrl).contentAsBytes();
+    if (b.isNotEmpty) neu = MemoryImage(b);
+  } catch (_) {}
+  if (neu == null) return null;
+  if (_datenBilder.length >= 64) _datenBilder.remove(_datenBilder.keys.first);
+  return _datenBilder[dataUrl] = neu;
+}
+
+final _datenBilder = <String, MemoryImage>{};
+
+/// Rundes Bild einer Person: eigenes Bild aus dem Verzeichnis, sonst Initialen.
+class PersonenBild extends StatelessWidget {
+  const PersonenBild({super.key, required this.name, this.avatar, this.radius = 20});
+  final String name;
+  final String? avatar;
+  final double radius;
+
+  @override
+  Widget build(BuildContext context) {
+    final bild = datenBild(avatar);
+    if (bild != null) return CircleAvatar(radius: radius, backgroundImage: bild);
+    return CircleAvatar(
+      radius: radius,
+      backgroundColor: farbeFuer(name),
+      foregroundColor: Colors.white,
+      child: Text(initialen(name), style: TextStyle(fontSize: radius * 0.8)),
+    );
   }
 }
 

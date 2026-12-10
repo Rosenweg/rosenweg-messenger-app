@@ -9,6 +9,7 @@ import 'package:rosenweg_basis/rosenweg_basis.dart';
 import '../messenger/dienst.dart';
 import '../messenger/protokoll.dart';
 import 'chats.dart';
+import 'gruppen_info.dart';
 import 'medien.dart';
 
 /// Schnelle Reaktionen (wie die PWA).
@@ -297,10 +298,25 @@ class _Kopf extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     final unter = Text(_unter(), style: t.bodySmall, maxLines: 1, overflow: TextOverflow.ellipsis);
+    final info = gespraech.istDm ? 'Kontakt anzeigen' : 'Gruppen-Info anzeigen';
+    // Tipp auf den Kopf: Gruppen-Info bzw. Kontakt (wie WhatsApp und die PWA)
+    Widget kopf(Widget kind) => Semantics(
+          button: true,
+          label: info,
+          child: InkWell(
+            key: const Key('gespraech-kopf'),
+            onTap: () => gespraechsInfo(context, dienst, gespraech.id),
+            child: kind,
+          ),
+        );
+    final symbol = Icon(Icons.info_outline, size: 20, color: Theme.of(context).colorScheme.onSurfaceVariant);
     if (!mitTitel) {
-      return Padding(padding: const EdgeInsets.fromLTRB(16, 6, 16, 6), child: Align(alignment: Alignment.centerLeft, child: unter));
+      return kopf(Padding(
+        padding: const EdgeInsets.fromLTRB(16, 6, 12, 6),
+        child: Row(children: [Expanded(child: unter), Tooltip(message: info, child: symbol)]),
+      ));
     }
-    return Padding(
+    return kopf(Padding(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
       child: Row(children: [
         GespraechsBild(dienst: dienst, gespraech: gespraech, radius: 20),
@@ -311,8 +327,9 @@ class _Kopf extends StatelessWidget {
             unter,
           ]),
         ),
+        Tooltip(message: info, child: symbol),
       ]),
-    );
+    ));
   }
 }
 
