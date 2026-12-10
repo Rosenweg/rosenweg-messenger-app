@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:rosenweg_basis/rosenweg_basis.dart';
 
@@ -13,8 +14,10 @@ import '../plattform/fcm.dart';
 import '../plattform/meldung_android.dart';
 import '../plattform/meldung_system.dart';
 import '../plattform/notfall_android.dart';
+import '../plattform/speicher_dauer.dart';
 import '../plattform/system_hinweise.dart';
 import '../plattform/tray_zaehler.dart';
+import '../plattform/web_push.dart';
 import '../sms/sms_dienst.dart';
 import '../sms/sms_plattform.dart';
 import 'chats.dart';
@@ -54,6 +57,7 @@ class _HauptState extends State<Haupt> with WidgetsBindingObserver {
   VerlaufsMelder? _verlauf;
   final _oeffnen = StreamController<String>.broadcast();
   StreamSubscription<String>? _getippt;
+  StreamSubscription<String>? _webGetippt;
   var _vorn = WidgetsBinding.instance.lifecycleState == null || WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
 
   /// Systemmeldungen ausserhalb des Vordergrunds; FCM; Krise schaltet den
@@ -81,6 +85,8 @@ class _HauptState extends State<Haupt> with WidgetsBindingObserver {
         FcmZustellung(beiNachricht: (_) {
           if (_d.stand != DienstStand.live) unawaited(_d.neuVerbinden());
         }),
+        // Web: Meldungen bei geschlossenem Tab (Einstellung „Meldungen im Browser“)
+        if (kIsWeb) WebPushZustellung(gewuenscht: MessengerEinstellungen.browserMeldungenGemerkt),
       ],
     );
   }
@@ -136,6 +142,11 @@ class _HauptState extends State<Haupt> with WidgetsBindingObserver {
   Future<void> _plattform() async {
     final geteilt = widget.sitzung.geteiltesTelefon;
     _getippt = Benachrichtigung.angetippt.listen(_ziel);
+    // Web: Tipp auf eine Meldung des Service Workers (offener Tab bzw. neuer Tab mit ?chat=)
+    if (WebPushZustellung.aktuell case final w? when kIsWeb) {
+      _webGetippt = w.browser.chatGetippt.listen(_oeffnen.add);
+      if (w.browser.startChat case final c?) _oeffnen.add(c);
+    }
     try {
       await geteiltMerken(geteilt);
       await AndroidDienst.stand();
@@ -174,6 +185,7 @@ class _HauptState extends State<Haupt> with WidgetsBindingObserver {
     _meldungen?.abmelden();
     _verlauf?.abmelden();
     unawaited(_getippt?.cancel());
+    unawaited(_webGetippt?.cancel());
     unawaited(_oeffnen.close());
     unawaited(_smsEingang?.cancel());
     unawaited(_smsFehler?.cancel());
@@ -206,6 +218,7 @@ class _HauptState extends State<Haupt> with WidgetsBindingObserver {
   Widget? _baender() {
     final l = [
       if (_d.krise) const KrisenBand(),
+      if (SpeicherDauer.moeglich) const SpeicherBand(),
       if (_d.stand != DienstStand.live && _d.stand != DienstStand.start) VerbindungsBand(dienst: _d),
       if (_sms.moeglich && (_sms.modus.einrichten || _sms.modus.rolleAbgeben)) SmsRolleBand(sms: _sms),
     ];

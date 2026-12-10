@@ -10,13 +10,14 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
-import 'package:rosenweg_basis/rosenweg_basis.dart' show Protokoll;
+import 'package:rosenweg_basis/rosenweg_basis.dart' show ApiFehler, Protokoll;
 
 import '../ablage/ablage_basis.dart';
 import '../erweiterungen.dart';
 import '../protokoll.dart';
 import '../store_api.dart' show StoreApi;
 import '../zugang.dart' show GeheimAblage;
+import 'geraete.dart';
 import 'krypto.dart';
 import 'krypto.dart' as krypto;
 
@@ -413,13 +414,37 @@ class E2eDm extends ChangeNotifier implements DmVerschluesselung {
     return t == null || DateTime.now().difference(t) < const Duration(days: _aktivTage);
   }
 
+  // ── Meine Geraete (von Hand, wie die PWA) ──
+
+  /// Eigene angemeldete Geraete (`GET /api/link/devices`), dieses zuerst.
+  Future<List<EigenesGeraet>> eigeneGeraete() async {
+    final u = _u;
+    if (u == null) throw StateError('Noch nicht verbunden.');
+    return geraeteAus(await u.api.json('GET', '/api/link/devices'), meineId: u.geraetId);
+  }
+
+  /// „Verlauf übertragen“ (PWA `backfillToDevice`): allen hier lesbaren
+  /// DM-Verlauf fuer [g] neu verschluesseln und hochladen, auch wenn der
+  /// automatische Abgleich ihn schon geschickt hat (der Server legt jede
+  /// Nachricht nur einmal ab). -> Anzahl abgelegter Nachrichten.
+  /// Wirft [UebertragungAbgelehnt], wenn der Schluessel des Geraets sich
+  /// geaendert hat oder (noch) nicht bestaetigt ist.
+  Future<int> verlaufUebertragen(EigenesGeraet g) async {
+    if (_u?.eigeneId == null || _ecdh == null) throw StateError('Noch nicht verbunden.');
+    if (g.diesesGeraet || g.verlaufPostfach) throw UebertragungAbgelehnt('Dieses Gerät hat keinen Verlauf zu bekommen.');
+    return _nachschieben(nur: (deviceId: g.deviceId, pubkey: g.pubkey), vonHand: true);
+  }
+
   /// Lesbaren DM-Verlauf fuer eigene andere und fremde Geraete neu
   /// verschluesseln (`autoBackfillDevices`). Wasserzeichen je Gespraech,
-  /// Geraet und Schluessel verhindern doppelte Arbeit.
-  Future<void> _nachschieben({ZielGeraet? nur, String? fp}) async {
+  /// Geraet und Schluessel verhindern doppelte Arbeit. [vonHand]: nur das
+  /// eigene Geraet [nur], ohne Wasserzeichen und Alter, Fehler werfen.
+  /// -> Anzahl abgelegter Nachrichten.
+  Future<int> _nachschieben({ZielGeraet? nur, String? fp, bool vonHand = false}) async {
     final u = _u!;
     final ich = u.eigeneId;
-    if (ich == null) return;
+    if (ich == null) return 0;
+    var abgelegt = 0;
     Map<String, dynamic> wz;
     try {
       final t = await ablage.lesen(_wasserDatei);
@@ -432,17 +457,22 @@ class E2eDm extends ChangeNotifier implements DmVerschluesselung {
     try {
       final r = await u.api.json('GET', '/api/link/devices');
       for (final d in (r is Map && r['devices'] is List ? r['devices'] as List : const [])) {
-        if (d is Map && d['pubkey'] is String && d['deviceId'] != u.geraetId && _kuerzlich(d['lastSeen'])) {
+        if (d is Map && d['pubkey'] is String && d['deviceId'] != u.geraetId && (vonHand || _kuerzlich(d['lastSeen']))) {
           meine.add((deviceId: '${d['deviceId']}', pubkey: d['pubkey'] as String, owner: ich));
         }
       }
     } catch (e) {
+      if (vonHand) rethrow;
       Protokoll.schreiben('Messenger: eigene Geräte', e);
     }
+    if (vonHand && !meine.any((t) => t.deviceId == nur?.deviceId && t.pubkey == nur?.pubkey)) {
+      throw UebertragungAbgelehnt('Das Gerät ist nicht mehr angemeldet oder hat einen neuen Schlüssel. Bitte Liste neu laden.');
+    }
+    var geprueft = false;
     for (final g in u.gespraeche().where((g) => g.istDm).toList()) {
       final peer = g.partner(ich);
       final fremde = <({String deviceId, String pubkey, String owner})>[];
-      if (peer != null) {
+      if (peer != null && !vonHand) {
         try {
           final r = await u.api.json('GET', '/api/keys/${Uri.encodeComponent(peer)}');
           for (final k in (r is Map && r['keys'] is List ? r['keys'] as List : const [])) {
@@ -466,6 +496,7 @@ class E2eDm extends ChangeNotifier implements DmVerschluesselung {
           if (k != null) lesbar.add((id: (m['id'] as num).toInt(), senderId: '${m['sender_id']}', createdAt: m['created_at'], klar: k));
         }
       } catch (e) {
+        if (vonHand) rethrow;
         Protokoll.schreiben('Messenger: Verlauf fürs Nachschieben', e);
         continue;
       }
@@ -474,8 +505,14 @@ class E2eDm extends ChangeNotifier implements DmVerschluesselung {
       for (final d in ziele) {
         final pk = d.pubkey;
         final key = '${g.id}:${d.deviceId}:${pk.substring(pk.length > 16 ? pk.length - 16 : 0)}';
-        if (((wz[key] as num?) ?? 0) >= maxId) continue;
-        if (!await _schluesselUnveraendert(d, fp)) continue;
+        if (!vonHand && ((wz[key] as num?) ?? 0) >= maxId) continue;
+        if (!vonHand || !geprueft) {
+          if (!await _schluesselUnveraendert(d, fp)) {
+            if (vonHand) throw UebertragungAbgelehnt('Der Schlüssel des Zielgeräts hat sich geändert. Bitte Liste neu laden.');
+            continue;
+          }
+          geprueft = true;
+        }
         final eintraege = <Map<String, dynamic>>[];
         for (final m in lesbar) {
           try {
@@ -490,15 +527,29 @@ class E2eDm extends ChangeNotifier implements DmVerschluesselung {
         }
         if (eintraege.isEmpty) continue;
         try {
-          await u.api.json('POST', '/api/link/backfill', {'targetDeviceId': d.deviceId, 'targetPubkey': pk, 'entries': eintraege});
+          // in Teilen zu 200 wie die PWA
+          for (var i = 0; i < eintraege.length; i += 200) {
+            final teil = eintraege.sublist(i, i + 200 > eintraege.length ? eintraege.length : i + 200);
+            final r = await u.api.json('POST', '/api/link/backfill', {'targetDeviceId': d.deviceId, 'targetPubkey': pk, 'entries': teil});
+            abgelegt += r is Map && r['stored'] is num ? (r['stored'] as num).toInt() : teil.length;
+          }
           wz[key] = maxId;
           geaendert = true;
         } catch (e) {
+          if (vonHand) {
+            if (geaendert) await ablage.schreiben(_wasserDatei, jsonEncode(wz));
+            // 403: Schluessel des Zielgeraets (noch) nicht bestaetigt
+            if (e is ApiFehler && e.status == 403) {
+              throw UebertragungAbgelehnt('Das Gerät ist noch nicht bestätigt. Erst die Verlaufsanfrage des Geräts bestätigen.');
+            }
+            rethrow;
+          }
           Protokoll.schreiben('Messenger: Verlauf nachschieben', e);
         }
       }
     }
     if (geaendert) await ablage.schreiben(_wasserDatei, jsonEncode(wz));
+    return abgelegt;
   }
 
   /// Direkt vor dem Verschluesseln: aktueller Schluessel des Zielgeraets noch

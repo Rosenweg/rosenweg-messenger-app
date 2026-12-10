@@ -100,6 +100,13 @@ class AttrappeServer {
   /// Verlauf fuer neue Geraete (`/api/link/backfill`): deviceId → Eintraege.
   final backfill = <String, List<Map<String, dynamic>>>{};
 
+  /// Geraete, deren Schluessel (noch) nicht bestaetigt ist: Backfill → 403 wie der Server.
+  final unbestaetigt = <String>{};
+
+  /// Web-Push: VAPID-Schluessel (null = am Server nicht eingerichtet, 503) und Abos.
+  String? vapid = 'BAttrappeVapidSchluessel';
+  final pushAbos = <Map<String, dynamic>>[];
+
   /// Offene Verlaufsanfragen fuer eigene Geraete.
   final anfragen = <Map<String, dynamic>>[];
   final entscheide = <Map<String, dynamic>>[];
@@ -363,7 +370,8 @@ class AttrappeStore implements StoreApi {
       case ('POST', 'devices') when w.length == 2:
         final l = s.geraete[s.ich] ??= [];
         l.removeWhere((d) => d['device_id'] == b['deviceId']);
-        l.add({'device_id': b['deviceId'], 'pubkey': b['pubkey'], 'revoked_at': null, 'last_seen': null, 'label': b['label']});
+        final jetzt = DateTime.now().toUtc().toIso8601String();
+        l.add({'device_id': b['deviceId'], 'pubkey': b['pubkey'], 'revoked_at': null, 'last_seen': jetzt, 'added_at': jetzt, 'label': b['label']});
         return {'ok': true};
       case ('GET', 'keys'):
         return {'userId': w[2], 'keys': s.geraete[w[2]] ?? const []};
@@ -372,14 +380,29 @@ class AttrappeStore implements StoreApi {
       case ('GET', 'link') when w[2] == 'devices':
         return {
           'devices': [
-            for (final d in s.geraete[s.ich] ?? const <Map<String, dynamic>>[]) {'deviceId': d['device_id'], 'pubkey': d['pubkey'], 'label': d['label']},
+            for (final d in s.geraete[s.ich] ?? const <Map<String, dynamic>>[])
+              {'deviceId': d['device_id'], 'pubkey': d['pubkey'], 'label': d['label'], 'addedAt': d['added_at'], 'lastSeen': d['last_seen']},
           ],
         };
       case ('GET', 'link') when w[2] == 'backfill':
         return {'entries': s.backfill.remove(u.queryParameters['deviceId']) ?? const []};
       case ('POST', 'link') when w[2] == 'backfill':
-        (s.backfill['${b['targetDeviceId']}'] ??= []).addAll([for (final e in b['entries'] as List) (e as Map).cast<String, dynamic>()]);
-        return {'ok': true};
+        if (s.unbestaetigt.contains(b['targetDeviceId'])) throw ApiFehler(403, 'device key not confirmed');
+        final l = s.backfill['${b['targetDeviceId']}'] ??= [];
+        var neu = 0;
+        for (final e in (b['entries'] as List).map((e) => (e as Map).cast<String, dynamic>())) {
+          // wie der Server: je Gespraech und Nachricht nur einmal
+          if (l.any((x) => x['convId'] == e['convId'] && x['origMsgId'] == e['origMsgId'])) continue;
+          l.add(e);
+          neu++;
+        }
+        return {'ok': true, 'stored': neu};
+      case ('GET', 'push') when w[2] == 'vapid':
+        if (s.vapid == null) throw ApiFehler(503, 'web-push not configured');
+        return {'vapidPublicKey': s.vapid};
+      case ('POST', 'push') when w[2] == 'subscribe':
+        s.pushAbos.add(b.cast<String, dynamic>());
+        return {'ok': true, 'vapidPublicKey': s.vapid};
       case ('POST', 'link') when w[2] == 'requests' && w.length == 3:
         return {'status': 'none', 'otherDevices': 0};
       case ('GET', 'link') when w[2] == 'requests':

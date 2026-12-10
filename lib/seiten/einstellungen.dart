@@ -11,7 +11,10 @@ import '../messenger/erweiterungen.dart';
 import '../messenger/protokoll.dart';
 import '../plattform/android_dienst.dart';
 import '../plattform/notfall_android.dart';
+import '../plattform/speicher_dauer.dart';
 import '../plattform/toene.dart';
+import '../plattform/web_push.dart';
+import 'geraete.dart';
 
 /// Einstellungen der App (im [AppSpeicher], nicht geheim).
 class MessengerEinstellungen extends ChangeNotifier {
@@ -27,12 +30,19 @@ class MessengerEinstellungen extends ChangeNotifier {
   /// Ankuendigungen als Fenster (wie die PWA); aus = nur in der Liste.
   bool ankuendigungFenster = true;
 
+  /// Web: Meldungen bei geschlossenem Tab (Web-Push); aus, bis die Person es einschaltet.
+  bool browserMeldungen = false;
+
+  /// „Meldungen im Browser“ ohne geladene Einstellungen (Web-Push beim Verbinden).
+  static Future<bool> browserMeldungenGemerkt() async => await (await AppSpeicher.app('einstellungen')).lesen('browser_meldungen') == true;
+
   Future<void> laden() async {
     final s = _speicher ??= await AppSpeicher.app('einstellungen');
     toene = await s.lesen('toene') != false;
     tonOffenerChat = await s.lesen('ton_offener_chat') != false;
     vibration = await s.lesen('vibration') != false;
     ankuendigungFenster = await s.lesen('ankuendigung_fenster') != false;
+    browserMeldungen = await s.lesen('browser_meldungen') == true;
     notifyListeners();
   }
 
@@ -46,6 +56,8 @@ class MessengerEinstellungen extends ChangeNotifier {
         vibration = wert;
       case 'ankuendigung_fenster':
         ankuendigungFenster = wert;
+      case 'browser_meldungen':
+        browserMeldungen = wert;
     }
     notifyListeners();
     await _speicher?.schreiben(schluessel, wert);
@@ -185,6 +197,8 @@ List<Widget> messengerEinstellungen(MessengerEinstellungen e, MessengerDienst d)
             if (DesktopMeldungen.aktuell != null) const DesktopMeldungenSchalter(),
           ],
         ),
+      if (WebPushZustellung.aktuell case final w?) BrowserMeldungen(e: e, push: w),
+      if (SpeicherDauer.moeglich) const SpeicherEinstellung(),
       if (NotfallAndroid.moeglich) const NotfallFreigaben(),
       ListenableBuilder(
         listenable: d,
@@ -202,6 +216,16 @@ List<Widget> messengerEinstellungen(MessengerEinstellungen e, MessengerDienst d)
                 titel: 'Schlüssel dieses Geräts',
                 wert: '${(d.dm as E2eDm).eigenerFingerabdruck} (Direktnachrichten Ende-zu-Ende)',
               ),
+            if (d.dm is E2eDm)
+              Builder(
+                builder: (context) => EinstellungsLink(
+                  key: const Key('meine-geraete'),
+                  titel: 'Meine Geräte',
+                  untertitel: 'Wo du angemeldet bist; Verlauf der Direktnachrichten an ein Gerät übertragen.',
+                  symbol: Icons.devices_outlined,
+                  onTap: () => unawaited(geraeteOeffnen(context, d)),
+                ),
+              ),
             EinstellungsLink(
               titel: 'Neu verbinden',
               symbol: Icons.refresh,
@@ -211,6 +235,120 @@ List<Widget> messengerEinstellungen(MessengerEinstellungen e, MessengerDienst d)
         ),
       ),
     ];
+
+/// Web: Meldungen bei geschlossenem Tab (Web-Push). Die Erlaubnis fragt der
+/// Browser erst nach dem Einschalten hier.
+class BrowserMeldungen extends StatefulWidget {
+  const BrowserMeldungen({super.key, required this.e, required this.push});
+  final MessengerEinstellungen e;
+  final WebPushZustellung push;
+
+  @override
+  State<BrowserMeldungen> createState() => _BrowserMeldungenState();
+}
+
+class _BrowserMeldungenState extends State<BrowserMeldungen> {
+  /// Neuer Schalter nach einem Fehler (springt auf „aus“ zurueck).
+  var _runde = 0;
+
+  MessengerEinstellungen get e => widget.e;
+  WebPushZustellung get push => widget.push;
+
+  Future<void> _setzen(bool an) async {
+    if (!an) {
+      await e.setzen('browser_meldungen', false);
+      await push.ausschalten();
+      return;
+    }
+    final fehler = await push.einschalten();
+    if (!mounted) return;
+    if (fehler != null) {
+      zeigeMeldung(context, fehler, fehler: true);
+      setState(() => _runde++);
+      return;
+    }
+    await e.setzen('browser_meldungen', true);
+  }
+
+  String _untertitel() {
+    if (!push.moeglich) return 'Dieser Browser kann das nicht (z. B. privates Fenster oder iPhone ohne installierte App).';
+    if (push.browser.erlaubnis == PushErlaubnis.gesperrt) {
+      return 'Im Browser gesperrt. Zum Erlauben: Schloss-Symbol neben der Adresse → Benachrichtigungen.';
+    }
+    if (!e.browserMeldungen) return 'Auch wenn dieser Tab geschlossen ist. Der Browser fragt nach der Erlaubnis.';
+    return push.angemeldet.value
+        ? 'Eingeschaltet. Direktnachrichten zeigen nur „Neue verschlüsselte Nachricht“, nie den Text.'
+        : 'Eingeschaltet, wird beim Verbinden angemeldet.';
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: Listenable.merge([e, push.angemeldet]),
+        builder: (context, _) => EinstellungsAbschnitt(
+          titel: 'Meldungen im Browser',
+          symbol: Icons.notifications_outlined,
+          erklaerung: 'Neue Nachrichten, Ankündigungen und Notfälle auch bei geschlossenem Tab, solange der Browser '
+              'läuft und Internet hat (Web-Push, wie der Web-Messenger).',
+          zeilen: [
+            EinstellungsSchalter(
+              key: ValueKey('browser-meldungen-$_runde'),
+              titel: 'Meldungen im Browser',
+              untertitel: _untertitel(),
+              wert: e.browserMeldungen && push.moeglich,
+              onChanged: push.moeglich ? _setzen : null,
+            ),
+          ],
+        ),
+      );
+}
+
+/// Web: haelt der Browser den Speicher (Chat-Schluessel) dauerhaft?
+class SpeicherEinstellung extends StatefulWidget {
+  const SpeicherEinstellung({super.key});
+
+  @override
+  State<SpeicherEinstellung> createState() => _SpeicherEinstellungState();
+}
+
+class _SpeicherEinstellungState extends State<SpeicherEinstellung> {
+  @override
+  void initState() {
+    super.initState();
+    if (SpeicherDauer.stand.value == null) unawaited(SpeicherDauer.pruefen(erbitten: false));
+  }
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<bool?>(
+        valueListenable: SpeicherDauer.stand,
+        builder: (context, ok, _) => EinstellungsAbschnitt(
+          titel: 'Speicher im Browser',
+          symbol: Icons.storage_outlined,
+          zeilen: [
+            if (ok == false)
+              const Padding(
+                key: Key('speicher-warnung'),
+                padding: EdgeInsets.symmetric(vertical: 6),
+                child: Hinweis(speicherWarnText, art: HinweisArt.warnung),
+              ),
+            EinstellungsWert(
+              titel: 'Dauerhaft gespeichert',
+              wert: switch (ok) {
+                true => 'Ja – der Browser behält den Chat-Schlüssel.',
+                false => 'Nein – der Browser darf den Speicher wegräumen.',
+                null => 'Unbekannt (dieser Browser sagt es nicht).',
+              },
+            ),
+            if (ok == false)
+              EinstellungsLink(
+                key: const Key('speicher-erbitten'),
+                titel: 'Erneut beim Browser erbitten',
+                symbol: Icons.lock_outline,
+                onTap: () => unawaited(SpeicherDauer.pruefen()),
+              ),
+          ],
+        ),
+      );
+}
 
 String _zustellText(ZustellStand z) {
   if (!z.eigen) return 'Meldungen kommen über Google (FCM).';
