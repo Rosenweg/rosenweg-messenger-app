@@ -17,6 +17,7 @@ import android.provider.Settings
 import android.provider.Telephony
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import ch.rosenweg4303.messenger.BuildConfig
 import ch.rosenweg4303.messenger.R
 
 /**
@@ -89,7 +90,8 @@ object SmsModus {
     /** Hat das Geraet ueberhaupt Telefonie (Tablets ohne SIM: nein)? */
     fun telefonie(c: Context): Boolean = c.packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY)
 
-    fun geteilt(c: Context) = geraetDa(c)
+    /** Play-Fassung: nie SMS (Bausteine fehlen im Manifest), auch mit Rosenweg Geraet. */
+    fun geteilt(c: Context) = !BuildConfig.ROSENWEG_PLAY && geraetDa(c)
 
     fun abgleichen(c: Context): Boolean {
         val an = geteilt(c)

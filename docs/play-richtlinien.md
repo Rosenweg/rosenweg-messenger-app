@@ -112,10 +112,14 @@ Erklärung für die Console (Permissions Declaration Form, Kernfunktion
 > receives SMS/MMS only in that role; on private phones the SMS components are
 > disabled and no SMS permission is requested.
 
-**Risiko:** Play prüft, ob die App als Standard-SMS-App nutzbar ist. Auf einem
-privaten Prüfgerät ist sie das absichtlich nicht. Falls Play deshalb ablehnt:
-eine Play-Fassung ohne SMS-Berechtigungen bauen (Flavor) und die SMS-Fassung
-nur über Rosenweg /apps verteilen.
+**Entschieden 10.12.2026 (Stefan): Play-Fassung ohne SMS.** Das AAB für Play
+wird mit `-ProsenwegPlay=true` gebaut (rosenweg_basis `app.yml`); dann legt
+`android/app/src/play/AndroidManifest.xml` alle SMS/MMS-Rechte
+(`READ_SMS`, `SEND_SMS`, `RECEIVE_SMS`, `RECEIVE_MMS`, `RECEIVE_WAP_PUSH`,
+`READ_PHONE_STATE`, `READ_CONTACTS`) und SMS-Bausteine ab, und
+`SmsModus.geteilt` ist immer falsch (`BuildConfig.ROSENWEG_PLAY`). Die
+Formular-Erklärung oben braucht es für Play damit nicht. Die SMS-Fassung für
+geteilte Telefone gibt es weiter als APK über Rosenweg /apps.
 
 ## Firebase / FCM
 

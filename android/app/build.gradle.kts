@@ -13,6 +13,10 @@ if (file("google-services.json").exists()) {
     apply(plugin = "com.google.gms.google-services")
 }
 
+// Play-Fassung (rosenweg_basis app.yml setzt -ProsenwegPlay=true fuer das AAB):
+// ohne SMS/MMS, siehe src/play/AndroidManifest.xml und docs/play-richtlinien.md.
+val rosenwegPlay = findProperty("rosenwegPlay")?.toString() == "true"
+
 android {
     namespace = "ch.rosenweg4303.messenger"
     compileSdk = flutter.compileSdkVersion
@@ -39,6 +43,15 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        buildConfigField("boolean", "ROSENWEG_PLAY", rosenwegPlay.toString())
+    }
+
+    buildFeatures {
+        buildConfig = true
+    }
+
+    if (rosenwegPlay) {
+        sourceSets.getByName("release").manifest.srcFile("src/play/AndroidManifest.xml")
     }
 
     // Rosenweg-Signierschluessel nur ueber Umgebungsvariablen (CI-Secrets,
