@@ -170,6 +170,43 @@ void main() {
       expect(server.backfill['dev_laptop'], hasLength(1));
       await t.pumpWidget(const SizedBox());
     });
+
+    test('Gerät entfernen: DELETE, Liste ohne das Geraet, keys/<uid> gemeldet, dieses Geraet nicht', () async {
+      await starten();
+      final keys = <String>[];
+      final sub = broker.eingang.where((e) => e.topic == 'keys/7').listen((e) => keys.add(e.text));
+      final l = await e2e.eigeneGeraete();
+      server.pushAbos.add({'deviceId': 'dev_laptop', 'subscription': {'endpoint': 'https://push.example.org/laptop'}});
+      await e2e.geraetEntfernen(l.last);
+      await warten();
+      expect(store.aufrufe, contains('DELETE /api/devices/dev_laptop'));
+      expect(server.pushAbos, isEmpty);
+      expect((await e2e.eigeneGeraete()).map((g) => g.deviceId), ['dev_test']);
+      expect(keys.single, contains('"revoked":true'));
+      await expectLater(e2e.geraetEntfernen(l.first), throwsA(isA<UebertragungAbgelehnt>()));
+      // ein entferntes Geraet bleibt entfernt und erfaehrt es beim Anmelden
+      final r = await store.json('POST', '/api/devices', {'deviceId': 'dev_laptop', 'pubkey': laptop.oeffentlichB64});
+      expect((r as Map)['revoked'], isTrue);
+      await expectLater(store.json('DELETE', '/api/devices/dev_fremd'), throwsA(isA<ApiFehler>().having((e) => e.status, 'status', 404)));
+      await sub.cancel();
+    });
+
+    testWidgets('Seite: Knopf „Gerät entfernen“ mit Rueckfrage', (t) async {
+      await t.runAsync(starten);
+      await t.pumpWidget(MaterialApp(home: GeraeteSeite(dienst: d)));
+      await t.runAsync(() => warten(200));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('entfernen-dev_test')), findsNothing);
+      await t.tap(find.byKey(const Key('entfernen-dev_laptop')));
+      await t.pumpAndSettle();
+      expect(find.text('Gerät entfernen?'), findsOneWidget);
+      await t.tap(find.text('Entfernen'));
+      await t.runAsync(() => warten(200));
+      await t.pumpAndSettle();
+      expect(find.text('Rosenweg Messenger (Linux-PC)'), findsNothing);
+      expect(server.geraete['7']!.firstWhere((g) => g['device_id'] == 'dev_laptop')['revoked_at'], isNotNull);
+      await t.pumpWidget(const SizedBox());
+    });
   });
 
   test('Namen: roher User-Agent der alten PWA → Geraetetyp', () {
@@ -251,15 +288,30 @@ void main() {
       expect(b.schluessel, isEmpty);
     });
 
-    test('Ausschalten und Abmelden kuendigen das Abo im Browser', () async {
+    test('Ausschalten und Abmelden kuendigen das Abo beim Server und im Browser', () async {
       final w = neu();
       await w.verbunden(api, 'dev_web');
       await w.einschalten();
+      expect(s.pushAbos, hasLength(1));
       await w.ausschalten();
+      expect(api.aufrufe.last, 'DELETE /api/push/subscribe');
+      expect(s.pushAbos, isEmpty);
       expect(b.abbestellt, 1);
       expect(w.angemeldet.value, isFalse);
+      await w.einschalten();
+      expect(s.pushAbos, hasLength(1));
       await w.abmelden(api);
+      expect(s.pushAbos, isEmpty, reason: 'Abmelden meldet beim Server ab');
       expect(b.abbestellt, 2);
+    });
+
+    test('Abmelden beim Server scheitert (aelterer Server): Browser kuendigt trotzdem', () async {
+      final w = neu();
+      await w.verbunden(api, 'dev_web');
+      await w.einschalten();
+      final fehler = _FehlerStore(s);
+      await w.abmelden(fehler);
+      expect(b.abbestellt, 1);
     });
 
     testWidgets('Einstellung „Meldungen im Browser“ schaltet ein und merkt es', (t) async {
@@ -349,4 +401,14 @@ void main() {
       expect(await SpeicherDauer.pruefen(), isNull);
     });
   });
+}
+
+/// Store wie ein aelterer Server: DELETE /api/push/subscribe gibt es nicht.
+class _FehlerStore extends AttrappeStore {
+  _FehlerStore(super.s);
+  @override
+  Future<Object?> json(String methode, String pfad, [Object? koerper]) async {
+    if (methode == 'DELETE') throw ApiFehler(404, 'Messenger-Server: Fehler 404');
+    return super.json(methode, pfad, koerper);
+  }
 }

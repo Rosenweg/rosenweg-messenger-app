@@ -203,18 +203,46 @@ object NotfallAlarm {
 
     const val TEXT_OHNE = "Notfall – bitte bestätigen."
 
-    /** Wiederhol-Wecker (auch nach Prozess-Ende): erneut alarmieren, solange offen. */
-    fun wiederhole(c: Context) {
+    /**
+     * Wiederhol-Wecker (auch nach Prozess-Ende): erneut alarmieren, solange offen.
+     * Vorher fragt der Server, ob die Person schon auf einem anderen Geraet bestaetigt hat
+     * ([NotfallKanal.standPruefen]); die Antwort beendet den Alarm ueber [quittiert]. Der
+     * Alarm wartet darauf hoechstens [PRUEFEN_MS] - ohne Antwort (kein Netz, Server weg)
+     * klingelt er wie bisher. [fertig] am Ende (BroadcastReceiver.goAsync). Nur Haupt-Faden.
+     */
+    fun wiederhole(c: Context, fertig: () -> Unit = {}) {
         val app = c.applicationContext
-        val o = offen(app) ?: return
+        val o = offen(app) ?: return fertig()
         if (System.currentTimeMillis() - o.start > HOECHSTENS_MS) {
             Log.i(TAG, "Notfall: 60 min ohne Bestaetigung - Wiederholung endet")
             allesAus(app, vergessen = true)
-            return
+            return fertig()
         }
-        alarmieren(app, o)
         planeWiederholung(app)
+        val fragt = try {
+            NotfallKanal.standPruefen(app, o)
+        } catch (e: Exception) {
+            Log.w(TAG, "Stand pruefen", e)
+            false
+        }
+        if (!fragt) {
+            alarmieren(app, o)
+            return fertig()
+        }
+        haupt.postDelayed({
+            try {
+                // noch derselbe offene Alarm (nicht quittiert, nicht entwarnt)?
+                val jetzt = offen(app)
+                if (jetzt != null && jetzt.start == o.start) alarmieren(app, jetzt)
+            } finally {
+                fertig()
+            }
+        }, PRUEFEN_MS)
     }
+
+    /** So lange wartet eine Wiederholung auf die Antwort des Servers (goAsync erlaubt ~10 s). */
+    private const val PRUEFEN_MS = 6_000L
+    private val haupt = android.os.Handler(android.os.Looper.getMainLooper())
 
     /** Nach Neustart/Update: offenen Alarm wieder einplanen (er klingelt beim naechsten Termin). */
     fun neuPlanen(c: Context) {

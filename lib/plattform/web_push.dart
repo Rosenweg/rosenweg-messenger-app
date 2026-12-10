@@ -14,9 +14,10 @@
 /// eigener Service Worker `web/push_sw.js` (Bereich `push/`, stoert den von
 /// Flutter nicht) → Abo mit dem VAPID-Schluessel des Servers →
 /// `POST /api/push/subscribe {subscription, deviceId}`. Nach jeder Verbindung
-/// wird das Abo erneut gemeldet. Ausschalten oder Abmelden kuendigt das Abo im
-/// Browser; der Server loescht es beim naechsten Senden (410 Gone) – einen
-/// Abmelde-Endpunkt hat er nicht.
+/// wird das Abo erneut gemeldet. Ausschalten oder Abmelden meldet das Abo beim
+/// Server ab (`DELETE /api/push/subscribe {endpoint}`) und kuendigt es im
+/// Browser. Aeltere Server ohne diesen Endpunkt loeschen es beim naechsten
+/// Senden (410 Gone).
 library;
 
 import 'dart:async';
@@ -106,9 +107,21 @@ class WebPushZustellung implements Zustellung {
     }
   }
 
-  /// Ausschalten: Abo im Browser kuendigen.
-  Future<void> ausschalten() async {
+  /// Ausschalten: Abo beim Server abmelden (`DELETE /api/push/subscribe`)
+  /// und im Browser kuendigen.
+  Future<void> ausschalten() => _kuendigen(_api);
+
+  Future<void> _kuendigen(StoreApi? api) async {
     angemeldet.value = false;
+    if (api != null) {
+      try {
+        final e = (await browser.abo())?['endpoint'];
+        if (e is String && e.isNotEmpty) await api.json('DELETE', '/api/push/subscribe', {'endpoint': e});
+      } catch (e) {
+        // aeltere Server ohne Endpunkt: das Abo verschwindet dort beim naechsten Senden (410)
+        Protokoll.schreiben('Web-Push: beim Server abmelden', e);
+      }
+    }
     try {
       await browser.abbestellen();
     } catch (e) {
@@ -141,6 +154,6 @@ class WebPushZustellung implements Zustellung {
   @override
   Future<void> abmelden(StoreApi api) async {
     _api = null;
-    await ausschalten();
+    await _kuendigen(api);
   }
 }

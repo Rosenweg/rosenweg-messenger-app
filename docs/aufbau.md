@@ -112,8 +112,13 @@ des Geräts frisch geprüft. Hat er sich geändert oder ist er noch nicht
 bestätigt (Server 403), sagt die Seite das statt still nichts zu tun. Die
 Zahl im Knopf ist, was der Server neu abgelegt hat (doppelt = einmal).
 
-**Gerät entfernen** gibt es nicht: der message-store hat keinen Endpunkt, um
-ein Gerät zu widerrufen (`revoked_at` setzt nichts). Siehe „Offen / Server“.
+**„Gerät entfernen“** (Papierkorb bei jedem anderen Gerät, mit Rückfrage):
+`DELETE /api/devices/:id` (`E2eDm.geraetEntfernen`). Der Server setzt
+`revoked_at` (nur eigene Geräte), löscht die Web-Push-Abos, FCM-Tokens und den
+liegenden Verlauf des Geräts und meldet `keys/<uid>`; danach verschlüsselt
+niemand mehr für dieses Gerät. Dieses Gerät selbst entfernt man durch
+Abmelden. Meldet sich ein entferntes Gerät wieder an, antwortet der Server mit
+`revoked: true` (es bleibt entfernt); die Seite zeigt dann einen Hinweis.
 
 ### Speicher im Browser (nur Web)
 
@@ -168,8 +173,9 @@ Der Notfall meldet sich immer; auf Android als Alarm in Kotlin (siehe
     gleiche Meldung ersetzt, klingelt neu, bleibt stehen.
   - Tipp auf die Meldung: offener Tab → nach vorn und Chat öffnen
     (`postMessage {typ: 'chat'}`), sonst neuer Tab mit `?chat=<convId>`.
-  - Ausschalten oder Abmelden kündigt das Abo im Browser; der Server löscht
-    seine Zeile beim nächsten Senden (410). Einen Abmelde-Endpunkt hat er nicht.
+  - Ausschalten oder Abmelden meldet das Abo beim Server ab
+    (`DELETE /api/push/subscribe {endpoint}`) und kündigt es im Browser.
+    Ältere Server ohne diesen Endpunkt löschen es beim nächsten Senden (410).
   - Ohne VAPID-Schlüssel am Server (503) bleibt es still bei „nur bei offenem
     Tab“; beim Einschalten sagt die App es.
   - iPhone/iPad: Web-Push nur, wenn die Seite zum Home-Bildschirm hinzugefügt
@@ -185,7 +191,12 @@ Der Notfall meldet sich immer; auf Android als Alarm in Kotlin (siehe
   - Krise (`sys/crisis`, von der App und vom Dienst gemeldet),
   - **automatisch**, wenn FCM nicht gehen kann: keine Google-Play-Dienste;
     FCM-Token nicht zu bekommen oder vom Server abgelehnt (`FcmZustellung`
-    meldet `Zustellweg.fcm(ok)`; Netzfehler zählen nicht); aktives Netz ohne
+    meldet `Zustellweg.fcm(ok)`; Netzfehler zählen nicht). „Kein Schlüssel am
+    Server“ ist ein 503 des message-store mit `code: fcm_not_configured`
+    (ältere Server: nur `error: fcm not configured`); `nichtEingerichtet` in
+    `store_api.dart` macht daraus eine Antwort (`ApiFehler`) statt „Server nicht
+    erreichbar“, also schaltet die App um. Ein 503 des Webservers ohne diese
+    Angaben zählt weiter als Netzfehler; aktives Netz ohne
     bestätigtes Internet (`NET_CAPABILITY_VALIDATED` fehlt), aber der Broker
     `mqtt.rosenweg4303.ch:443` antwortet (WLAN Rosenweg in der Krise).
     Zurück zu FCM, sobald es wieder geht. Entprellt: 30 s bis zur eigenen
@@ -268,7 +279,7 @@ Aus `messages-rosenweg` (`RosenwegNotfall.kt`, `NotfallActivity.kt`)
 |---|---|---|
 | Alarm | `NotfallAlarm` | Sirene 600–1200 Hz (AudioTrack, `USAGE_ALARM`, 30 s), `lautMachen`/zurück (Alarm-Lautstärke voll, Klingelmodus normal, „Nicht stören“ kurz aus, falls freigegeben), Vibrationsschleife (`USAGE_ALARM`), Bildschirm wecken, Entwarnungs-Zweiklang 660/880 Hz, Kanal `rosenweg_notfall` (`IMPORTANCE_HIGH`, `bypassDnd`, ohne Ton – die Sirene spielt selbst), Meldung `CATEGORY_ALARM`, dauerhaft, Knopf „Verstanden“, Vollbild-Intent nur mit Freigabe (Android 14+, sonst Banner) |
 | Vollbild | `NotfallActivity` | rot, über dem Sperrbildschirm, „Verstanden“; Zurück schliesst nicht |
-| Wiederholung | `NotfallEmpfang` | AlarmManager alle 2 min (genau mit `SCHEDULE_EXACT_ALARM`, sonst `setAndAllowWhileIdle`), höchstens 60 min; Zustand in SharedPreferences (`messenger_notfall`), überlebt das Prozess-Ende. Ersetzt auf Android den Dart-Timer (`notfallSelbstWiederholen: false`) |
+| Wiederholung | `NotfallEmpfang` | AlarmManager alle 2 min (genau mit `SCHEDULE_EXACT_ALARM`, sonst `setAndAllowWhileIdle`), höchstens 60 min; Zustand in SharedPreferences (`messenger_notfall`), überlebt das Prozess-Ende. Ersetzt auf Android den Dart-Timer (`notfallSelbstWiederholen: false`). Vor jeder Wiederholung fragt die App den Server (`GET /api/notfall/stand`, `NotfallKanal.standPruefen`: laufende Engine mit Messenger-Dienst, sonst die Hintergrund-Engine): bestätigt auf einem anderen Gerät, entwarnt, gelöscht oder abgelaufen → Alarm aus (`quittiert`). Die Sirene wartet darauf höchstens 6 s (`goAsync`); ohne Antwort klingelt sie wie bisher |
 | Neustart | `NotfallStart` | BOOT_COMPLETED/MY_PACKAGE_REPLACED: offenen Alarm wieder einplanen, liegengebliebene Bestätigungen senden; nimmt nur diese zwei Aktionen |
 | Sirene-Dienst | `NotfallSirene` | Vordergrund-Dienst `mediaPlayback`, solange die Sirene spielt (Prozess nicht einfrieren) |
 | FCM | `NotfallFcm` | eigener Empfänger für `com.google.android.c2dm.intent.RECEIVE` neben firebase_messaging, `permission="com.google.android.c2dm.permission.SEND"` (nur Google Play darf senden): `notfall=1` oder `notfall-erinnerung` → Alarm; `notfall=0` im Kanal `notfall` → Entwarnung. **Ohne Dart-Isolate** |
@@ -428,16 +439,20 @@ Person (`userId`), wird sie geleert. Im Web bleibt alles nur im Speicher.
 ## Offen / Server
 
 - Notfall (Android): Bestätigt ein anderes eigenes Gerät, während hier weder
-  App noch Vordergrund-Dienst laufen, klingelt der Wecker weiter (bis 60 min
-  oder bis „Verstanden“); der Server hat keine Abfrage „habe ich gelesen“.
+  App noch Vordergrund-Dienst laufen, hört der Wecker spätestens bei der
+  nächsten Wiederholung auf (Abfrage `GET /api/notfall/stand`, braucht den
+  message-store mit diesem Endpunkt; ältere klingeln weiter bis „Verstanden“).
 - Notfall (Android): Ohne Freigabe für Vordergrund-Dienste aus dem Hintergrund
   (Wecker ungenau, Android 14+) kann Android den Prozess während der Sirene
   einfrieren; das Vollbild hält ihn sonst am Leben.
-- Zustellweg: „Kein FCM-Schlüssel am Server“ (503) ist für die App nicht von
-  „Server nicht erreichbar“ zu unterscheiden und schaltet deshalb nicht um.
-
-- Rosenweg Gerät muss `messenger_konto` auch für `ch.rosenweg4303.messenger`
-  beantworten (bisher nur `ch.rosenweg4303.messages`).
+- Rosenweg Gerät (`android-sip-rosenweg`, `AnlageProvider`): `messenger_konto`
+  prüft kein Paket, nur die Signatur-Berechtigung `ch.rosenweg4303.permission.ANLAGE`
+  (bringt das Plugin der Basis mit) – mit Rosenweg-Signatur bekommt
+  `ch.rosenweg4303.messenger` das Konto schon. Nur für `ch.rosenweg4303.messages`
+  eingetragen sind dort noch: Akku-Ausnahme (`AdbSelbst.AKKU_AUSNAHME`),
+  Meldungs-Recht (`Sperre.fremdeRechte`) und „Daten beim Abmelden selbst löschen“
+  (`Katalog.LOESCHT_SELBST`), dazu im Einrichtungsskript der Website „Nicht
+  stören“ und Vollbild. Für den Notfall-Alarm der neuen App dort nachziehen.
 - Die Basis gibt keine Geräte-Kennung heraus; die App nimmt eine zufällige
   Kennung (sha256) für `geraet_kennung`.
 - macOS fragt beim ersten Mal nach dem eigenen Schlüsselbund-Eintrag.

@@ -5,6 +5,9 @@
 ///
 ///  1. FCM-Alarm: den Text der Notfall-Nachricht holen (FCM bringt nur
 ///     Kennungen) – derselbe Weg wie fuer Meldungen aus FCM (`pushAuswerten`).
+///  0. Vor einer Wiederholung des Alarms: beim Server fragen, ob die Person
+///     schon auf einem anderen Geraet bestaetigt hat (oder entwarnt ist) –
+///     dann Alarm aus (`GET /api/notfall/stand`).
 ///  2. „Verstanden“: die Lesebestaetigungen aus der Warteschlange senden –
 ///     derselbe Weg wie die App (MQTT `receipt/<conv>/<uid>`, Stand `read`),
 ///     mit eigener Client-ID `ntf_<geraet>`, damit die App-Verbindung nicht
@@ -23,6 +26,15 @@ import 'notfall_android.dart';
 
 Future<void> notfallImHintergrund(RosenwegApp app, {required bool geteilt}) async {
   final a = await NotfallAndroid.auftrag();
+  final p = a.pruefen;
+  if (p != null) {
+    // Vor der Wiederholung: schon auf einem anderen Geraet bestaetigt oder entwarnt?
+    try {
+      await notfallStandPruefen(MessengerTeile(app, geteilt: geteilt).api, p).timeout(const Duration(seconds: 20));
+    } catch (e) {
+      Protokoll.schreiben('Notfall: Stand prüfen', e);
+    }
+  }
   final t = a.text;
   if (t != null) {
     try {

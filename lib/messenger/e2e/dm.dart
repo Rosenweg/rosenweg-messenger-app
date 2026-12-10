@@ -152,6 +152,9 @@ class E2eDm extends ChangeNotifier implements DmVerschluesselung {
       'sigPubkey': _sig!.oeffentlichB64,
     };
     final r = await u.api.json('POST', '/api/devices', body);
+    // In „Meine Geräte“ (anderes Geraet) entfernt: der Server gibt diesen Schluessel nicht mehr aus
+    entfernt = r is Map && r['revoked'] == true;
+    if (entfernt) Protokoll.schreiben('Messenger: dieses Gerät wurde in „Meine Geräte“ entfernt');
     if (r is Map && r['sigBind'] == 'required') {
       // Bestandsgeraet: Signaturschluessel nur mit Besitzbeweis des E2E-Schluessels
       final c = await u.api.json('POST', '/api/devices/sig-bind/challenge', {'deviceId': u.geraetId});
@@ -415,6 +418,24 @@ class E2eDm extends ChangeNotifier implements DmVerschluesselung {
   }
 
   // ── Meine Geraete (von Hand, wie die PWA) ──
+
+  /// Dieses Geraet wurde auf einem anderen entfernt (`POST /api/devices` → `revoked`):
+  /// Direktnachrichten werden nicht mehr fuer es verschluesselt.
+  var entfernt = false;
+
+  /// „Gerät entfernen“: `DELETE /api/devices/:id` (nur eigene, nicht dieses Geraet
+  /// und nicht das Verlauf-Postfach). Der Server setzt `revoked_at`, loescht die
+  /// Push-Abos des Geraets und meldet es auf `keys/<uid>`; danach verschluesselt
+  /// niemand mehr fuer dieses Geraet.
+  Future<void> geraetEntfernen(EigenesGeraet g) async {
+    final u = _u;
+    if (u == null) throw StateError('Noch nicht verbunden.');
+    if (g.diesesGeraet || g.deviceId == u.geraetId || g.verlaufPostfach) {
+      throw UebertragungAbgelehnt('Dieses Gerät lässt sich hier nicht entfernen. Zum Entfernen bitte abmelden.');
+    }
+    await u.api.json('DELETE', '/api/devices/${Uri.encodeComponent(g.deviceId)}');
+    _schluesselCache.clear();
+  }
 
   /// Eigene angemeldete Geraete (`GET /api/link/devices`), dieses zuerst.
   Future<List<EigenesGeraet>> eigeneGeraete() async {

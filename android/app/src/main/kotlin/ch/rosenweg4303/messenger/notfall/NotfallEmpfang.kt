@@ -16,7 +16,11 @@ class NotfallEmpfang : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action) {
-            NotfallAlarm.AKTION_WIEDERHOLEN -> NotfallAlarm.wiederhole(context)
+            NotfallAlarm.AKTION_WIEDERHOLEN -> {
+                // Prozess am Leben halten, waehrend der Server gefragt wird (hoechstens ~6 s)
+                val r = goAsync()
+                NotfallAlarm.wiederhole(context) { r.finish() }
+            }
             AKTION_VERSTANDEN -> NotfallAlarm.verstanden(context)
         }
     }

@@ -41,6 +41,7 @@ object NotfallKanal {
     private val kanaele = mutableListOf<MethodChannel>()
     private var hintergrund: FlutterEngine? = null
     private var textAuftrag: Map<String, Any?>? = null
+    private var pruefAuftrag: Map<String, Any?>? = null
 
     /**
      * In einer Engine anmelden. Senden kann sie erst, wenn Dart dort einen MessengerDienst
@@ -95,7 +96,9 @@ object NotfallKanal {
                         NotfallAlarm.ausstehendErledigt(app, call.argument<String>("schluessel") ?: "")
                         r.success(true)
                     }
-                    "auftrag" -> r.success(mapOf("text" to textAuftrag, "quittungen" to NotfallAlarm.ausstehend(app)))
+                    "auftrag" -> r.success(
+                        mapOf("text" to textAuftrag, "quittungen" to NotfallAlarm.ausstehend(app), "pruefen" to pruefAuftrag.also { pruefAuftrag = null })
+                    )
                     "text" -> {
                         NotfallAlarm.textSetzen(
                             app, call.argument<String>("convId") ?: "", call.argument<String>("titel") ?: "",
@@ -140,6 +143,26 @@ object NotfallKanal {
         }
     }
 
+    /**
+     * Vor einer Wiederholung beim Server fragen, ob die Person schon auf einem anderen Geraet
+     * bestaetigt hat bzw. entwarnt ist (GET /api/notfall/stand); Dart ruft dann "quittiert".
+     * Laufende Engines mit Messenger-Dienst fragen selbst, sonst die Hintergrund-Engine.
+     * Nur Haupt-Faden. -> true = Abfrage unterwegs (der Alarm wartet kurz darauf).
+     */
+    fun standPruefen(c: Context, o: NotfallAlarm.Offen): Boolean {
+        if (o.clientMsgId == null && o.serverId == null) return false
+        val auftrag = mapOf("convId" to o.convId, "clientMsgId" to o.clientMsgId, "serverId" to o.serverId)
+        val alle = synchronized(kanaele) { kanaele.toList() }
+        if (alle.isNotEmpty()) {
+            alle.forEach { it.invokeMethod("standPruefen", auftrag) }
+            return true
+        }
+        if (hintergrund != null) return false // laeuft schon mit einem anderen Auftrag
+        pruefAuftrag = auftrag
+        hintergrundStarten(c.applicationContext)
+        return hintergrund != null
+    }
+
     /** FCM-Alarm: Text der Nachricht holen (nur wenn keine Engine mit Verbindung laeuft - die bekommt ihn per MQTT). */
     fun textHolen(c: Context, convId: String, serverId: Long?) {
         haupt.post {
@@ -168,6 +191,7 @@ object NotfallKanal {
 
     private fun hintergrundBeenden() {
         textAuftrag = null
+        pruefAuftrag = null
         val e = hintergrund ?: return
         hintergrund = null
         try {

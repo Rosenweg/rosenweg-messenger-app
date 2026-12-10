@@ -3,8 +3,9 @@
 /// eigenen angemeldeten Geräte mit Name, Plattform und zuletzt aktiv, dieses
 /// Gerät markiert. Bei jedem anderen Gerät „Verlauf übertragen“: der hier
 /// lesbare DM-Verlauf wird für dieses Gerät neu verschlüsselt (Ende-zu-Ende,
-/// der Server sieht nur Chiffrat). Entfernen kann der Server ein Gerät nicht
-/// (es gibt keinen Endpunkt dafür) – darum hier auch nicht.
+/// der Server sieht nur Chiffrat). „Gerät entfernen“ (`DELETE /api/devices/:id`)
+/// meldet ein anderes eigenes Gerät ab: es bekommt keine Direktnachrichten und
+/// keine Push-Meldungen mehr. Dieses Gerät entfernt man durch Abmelden.
 library;
 
 import 'dart:async';
@@ -97,6 +98,33 @@ class _GeraeteSeiteState extends State<GeraeteSeite> {
     }
   }
 
+  Future<void> _entfernen(EigenesGeraet g) async {
+    final e = _e2e;
+    if (e == null || _laeuft.contains(g.deviceId)) return;
+    final ok = await frage(
+      context,
+      'Gerät entfernen?',
+      '«${g.name}» wird vom Messenger abgemeldet. Es bekommt keine Direktnachrichten und keine Meldungen mehr. '
+          'Wer es wieder nutzen will, meldet sich dort neu an und bestätigt es von hier aus.',
+      ja: 'Entfernen',
+      gefaehrlich: true,
+    );
+    if (!ok || !mounted) return;
+    setState(() => _laeuft.add(g.deviceId));
+    try {
+      await e.geraetEntfernen(g);
+      if (!mounted) return;
+      zeigeMeldung(context, '«${g.name}» ist entfernt.');
+      setState(() => _liste = _liste?.where((x) => x.deviceId != g.deviceId).toList());
+    } catch (x) {
+      if (mounted) {
+        zeigeMeldung(context, x is UebertragungAbgelehnt ? x.text : 'Entfernen ging nicht. ${fehlerText(x)}', fehler: true);
+      }
+    } finally {
+      if (mounted) setState(() => _laeuft.remove(g.deviceId));
+    }
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(
@@ -111,6 +139,11 @@ class _GeraeteSeiteState extends State<GeraeteSeite> {
               const Hinweis('Hier sind alle Geräte, auf denen du im Messenger angemeldet bist. Ein neues Gerät bekommt '
                   'deinen bisherigen Verlauf der Direktnachrichten automatisch, sobald du es bestätigt hast. Fehlt dort '
                   'etwas, kannst du den Verlauf von diesem Gerät aus von Hand übertragen.'),
+              if (_e2e?.entfernt == true) ...[
+                const SizedBox(height: 12),
+                const Hinweis('Dieses Gerät wurde auf einem anderen Gerät entfernt. Direktnachrichten kommen hier nicht mehr an.',
+                    art: HinweisArt.fehler),
+              ],
               const SizedBox(height: 12),
               Abschnitt(
                 titel: 'Geräte',
@@ -148,13 +181,23 @@ class _GeraeteSeiteState extends State<GeraeteSeite> {
       subtitle: Text(unter),
       trailing: g.diesesGeraet
           ? Text('dieses Gerät', style: TextStyle(color: f.primary))
-          : stand != null && !laeuft
-              ? Text(stand)
-              : TextButton(
+          : Row(mainAxisSize: MainAxisSize.min, children: [
+              if (stand != null && !laeuft)
+                Text(stand)
+              else
+                TextButton(
                   key: Key('uebertragen-${g.deviceId}'),
                   onPressed: laeuft ? null : () => _uebertragen(g),
                   child: Text(stand ?? 'Verlauf übertragen'),
                 ),
+              if (!g.verlaufPostfach)
+                IconButton(
+                  key: Key('entfernen-${g.deviceId}'),
+                  tooltip: 'Gerät entfernen',
+                  onPressed: laeuft ? null : () => _entfernen(g),
+                  icon: const Icon(Icons.delete_outline),
+                ),
+            ]),
     );
   }
 }

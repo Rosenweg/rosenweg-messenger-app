@@ -107,6 +107,9 @@ class AttrappeServer {
   String? vapid = 'BAttrappeVapidSchluessel';
   final pushAbos = <Map<String, dynamic>>[];
 
+  /// Meldungen des Servers an den Broker (z. B. `keys/<uid>` beim Entfernen eines Geraets).
+  void Function(String topic, String text)? anBroker;
+
   /// Offene Verlaufsanfragen fuer eigene Geraete.
   final anfragen = <Map<String, dynamic>>[];
   final entscheide = <Map<String, dynamic>>[];
@@ -134,6 +137,34 @@ class AttrappeServer {
     verlauf.add(m);
     g['updated_at'] = m['created_at'];
     return m;
+  }
+
+  /// `GET /api/notfall/stand` wie der Server: bestaetigt = eigene Lesebestaetigung
+  /// (oder eigene Nachricht), entwarnt = Stoppwort danach im Kanal notfall.
+  Map<String, dynamic> notfallStand(Map<String, String> q) {
+    final conv = q['convId'] ?? '';
+    final cmid = q['clientMsgId'];
+    final id = int.tryParse(q['msgId'] ?? '');
+    if (conv.isEmpty || (cmid == null && id == null)) throw ApiFehler(400, 'clientMsgId or msgId required');
+    final m = verlauf.where((m) => m['conv_id'] == conv && ((cmid != null && m['client_msg_id'] == cmid) || m['id'] == id)).firstOrNull;
+    if (m == null) {
+      return {'convId': conv, 'gefunden': false, 'bestaetigt': false, 'entwarnt': false, 'geloescht': false, 'abgelaufen': false, 'erledigt': false};
+    }
+    final bestaetigt = m['sender_id'] == ich || quittungen['$conv|${m['client_msg_id']}']?[ich] == true;
+    final entwarnt = conv == notfallKanal &&
+        verlauf.any((x) => x['conv_id'] == conv && (x['id'] as int) > (m['id'] as int) && istEntwarnung(x['body'] as String?));
+    final geloescht = m['deleted_at'] != null;
+    return {
+      'convId': conv,
+      'msgId': m['id'],
+      'clientMsgId': m['client_msg_id'],
+      'gefunden': true,
+      'bestaetigt': bestaetigt,
+      'entwarnt': entwarnt,
+      'geloescht': geloescht,
+      'abgelaufen': false,
+      'erledigt': bestaetigt || entwarnt || geloescht,
+    };
   }
 
   Map<String, dynamic>? _finden(String conv, String cmid) {
@@ -369,18 +400,33 @@ class AttrappeStore implements StoreApi {
     switch ((methode, w.length > 1 ? w[1] : '')) {
       case ('POST', 'devices') when w.length == 2:
         final l = s.geraete[s.ich] ??= [];
+        // wie der Server: ein entferntes Geraet bleibt entfernt
+        final weg = l.where((d) => d['device_id'] == b['deviceId']).firstOrNull?['revoked_at'];
         l.removeWhere((d) => d['device_id'] == b['deviceId']);
         final jetzt = DateTime.now().toUtc().toIso8601String();
-        l.add({'device_id': b['deviceId'], 'pubkey': b['pubkey'], 'revoked_at': null, 'last_seen': jetzt, 'added_at': jetzt, 'label': b['label']});
-        return {'ok': true};
+        l.add({'device_id': b['deviceId'], 'pubkey': b['pubkey'], 'revoked_at': weg, 'last_seen': jetzt, 'added_at': jetzt, 'label': b['label']});
+        return {'ok': true, if (weg != null) 'revoked': true};
+      case ('DELETE', 'devices') when w.length == 3:
+        final d = (s.geraete[s.ich] ?? const <Map<String, dynamic>>[]).where((d) => d['device_id'] == w[2]).firstOrNull;
+        if (w[2].startsWith('hist-')) throw ApiFehler(400, 'reserved device id');
+        if (d == null) throw ApiFehler(404, 'device not found');
+        final schon = d['revoked_at'] != null;
+        d['revoked_at'] ??= DateTime.now().toUtc().toIso8601String();
+        s.pushAbos.removeWhere((a) => a['deviceId'] == w[2]);
+        s.backfill.remove(w[2]);
+        s.anBroker?.call('keys/${s.ich}', jsonEncode({'deviceId': w[2], 'revoked': true, 'ts': DateTime.now().millisecondsSinceEpoch}));
+        return {'ok': true, 'deviceId': w[2], 'revoked': true, 'schon': schon};
       case ('GET', 'keys'):
-        return {'userId': w[2], 'keys': s.geraete[w[2]] ?? const []};
+        return {'userId': w[2], 'keys': [...?s.geraete[w[2]]?.where((d) => d['revoked_at'] == null)]};
+      case ('GET', 'notfall') when w.length == 3 && w[2] == 'stand':
+        return s.notfallStand(u.queryParameters);
       case ('GET', 'history'):
         return {'messages': s.verlauf.where((m) => m['conv_id'] == w[2]).toList()};
       case ('GET', 'link') when w[2] == 'devices':
         return {
           'devices': [
             for (final d in s.geraete[s.ich] ?? const <Map<String, dynamic>>[])
+              if (d['revoked_at'] == null)
               {'deviceId': d['device_id'], 'pubkey': d['pubkey'], 'label': d['label'], 'addedAt': d['added_at'], 'lastSeen': d['last_seen']},
           ],
         };
@@ -398,11 +444,17 @@ class AttrappeStore implements StoreApi {
         }
         return {'ok': true, 'stored': neu};
       case ('GET', 'push') when w[2] == 'vapid':
-        if (s.vapid == null) throw ApiFehler(503, 'web-push not configured');
+        if (s.vapid == null) throw ApiFehler(503, 'web-push not configured', {'error': 'web-push not configured', 'code': 'webpush_not_configured'});
         return {'vapidPublicKey': s.vapid};
       case ('POST', 'push') when w[2] == 'subscribe':
         s.pushAbos.add(b.cast<String, dynamic>());
         return {'ok': true, 'vapidPublicKey': s.vapid};
+      case ('DELETE', 'push') when w[2] == 'subscribe':
+        final e = b['endpoint'] ?? (b['subscription'] is Map ? (b['subscription'] as Map)['endpoint'] : null);
+        if (e is! String || e.isEmpty) throw ApiFehler(400, 'endpoint required');
+        final vorher = s.pushAbos.length;
+        s.pushAbos.removeWhere((a) => a['subscription'] is Map && (a['subscription'] as Map)['endpoint'] == e);
+        return {'ok': true, 'entfernt': vorher - s.pushAbos.length};
       case ('POST', 'link') when w[2] == 'requests' && w.length == 3:
         return {'status': 'none', 'otherDevices': 0};
       case ('GET', 'link') when w[2] == 'requests':
@@ -438,7 +490,9 @@ class AttrappeStore implements StoreApi {
 /// beim "Server" und laesst die anderen nach [AttrappeServer.antwortVerzoegerung]
 /// bestaetigen.
 class AttrappeBroker implements MessengerTransport {
-  AttrappeBroker(this.s);
+  AttrappeBroker(this.s) {
+    s.anBroker = (t, x) => vonAussen(t, x);
+  }
   final AttrappeServer s;
   final _eingang = StreamController<MqttEingang>.broadcast();
   final _verloren = StreamController<void>.broadcast();
