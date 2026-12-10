@@ -14,19 +14,6 @@ import 'package:rosenweg_messenger_app/messenger/protokoll.dart';
 import 'package:rosenweg_messenger_app/messenger/store_api.dart';
 import 'package:rosenweg_messenger_app/plattform/notfall_android.dart';
 
-/// Alarm in Kotlin ohne Kotlin: merkt sich, was quittiert wurde.
-class _Nativ implements NotfallNativ {
-  final quittiert_ = <String>[];
-  @override
-  Future<bool> ausloesen(Gespraech g, Nachricht n, String absender) async => true;
-  @override
-  Future<void> entwarnung({DateTime? zeit}) async {}
-  @override
-  Future<bool> istBekannt(Gespraech g, Nachricht n) async => false;
-  @override
-  Future<void> quittiert(String convId, {String? clientMsgId}) async => quittiert_.add('$convId|$clientMsgId');
-}
-
 void main() {
   setUpAll(() => Protokoll.nurKonsole = true);
 
@@ -76,21 +63,55 @@ void main() {
       expect(await notfallErledigt(weg, convId: notfallKanal, clientMsgId: 'nf1'), isFalse);
     });
 
-    test('notfallStandPruefen quittiert den Alarm nur, wenn erledigt', () async {
-      final n = _Nativ();
-      const p = (convId: notfallKanal, clientMsgId: 'nf1', serverId: 9001);
-      expect(await notfallStandPruefen(api, p, nativ: n), isFalse);
-      expect(n.quittiert_, isEmpty);
-      s.quittungen['$notfallKanal|nf1'] = {s.ich: true};
-      expect(await notfallStandPruefen(api, p, nativ: n), isTrue);
-      expect(n.quittiert_, ['$notfallKanal|nf1']);
+    group('notfallStandPruefen', () {
+      final gemeldet = <(NotfallPruefung, List<String>)>[];
+      Future<bool> melden(NotfallPruefung p, List<String> b) async {
+        gemeldet.add((p, b));
+        return true;
+      }
+
+      setUp(gemeldet.clear);
+
+      test('meldet nur, wenn alle Schluessel erledigt sind, mit start und voller Menge', () async {
+        final p = (convId: notfallKanal, start: 1234, schluessel: ['c:nf1', 's:9001']);
+        expect(await notfallStandPruefen(api, p, melden: melden), isFalse);
+        expect(gemeldet, isEmpty);
+        s.quittungen['$notfallKanal|nf1'] = {s.ich: true};
+        expect(await notfallStandPruefen(api, p, melden: melden), isTrue);
+        expect(gemeldet.single.$1, same(p));
+        expect(gemeldet.single.$2, ['c:nf1', 's:9001']);
+      });
+
+      test('weiterer offener Schluessel → nichts melden', () async {
+        s.quittungen['$notfallKanal|nf1'] = {s.ich: true};
+        ablegen(9003, '12', 'Wasser im Keller', 'nf3');
+        final p = (convId: notfallKanal, start: 1, schluessel: ['c:nf1', 'c:nf3']);
+        expect(await notfallStandPruefen(api, p, melden: melden), isFalse);
+        expect(gemeldet, isEmpty);
+      });
+
+      test('null oder unbrauchbare Schluessel sind nie ein Treffer', () async {
+        s.quittungen['$notfallKanal|nf1'] = {s.ich: true};
+        for (final k in [<String>[], ['c:null'], ['c:'], ['s:abc'], ['x:nf1'], ['c:nf1', 'c:null']]) {
+          expect(await notfallStandPruefen(api, (convId: notfallKanal, start: 1, schluessel: k), melden: melden), isFalse, reason: '$k');
+        }
+        expect(gemeldet, isEmpty);
+      });
+
+      test('Kotlin lehnt ab (neuer Alarm, Frist um) → false', () async {
+        s.quittungen['$notfallKanal|nf1'] = {s.ich: true};
+        final p = (convId: notfallKanal, start: 1, schluessel: ['c:nf1']);
+        expect(await notfallStandPruefen(api, p, melden: (_, _) async => false), isFalse);
+      });
     });
 
-    test('Auftrag aus Kotlin lesen', () {
-      expect(NotfallAndroid.pruefungAus({'convId': 'notfall', 'clientMsgId': 'nf1', 'serverId': 5}),
-          (convId: 'notfall', clientMsgId: 'nf1', serverId: 5));
-      expect(NotfallAndroid.pruefungAus({'convId': 'notfall', 'serverId': 5})?.clientMsgId, isNull);
-      expect(NotfallAndroid.pruefungAus({'clientMsgId': 'nf1'}), isNull);
+    test('Auftrag aus Kotlin lesen: start und Schluessel noetig', () {
+      final p = NotfallAndroid.pruefungAus({'convId': 'notfall', 'start': 5, 'schluessel': ['c:nf1', 's:9']})!;
+      expect([p.convId, p.start, p.schluessel], ['notfall', 5, ['c:nf1', 's:9']]);
+      expect(NotfallAndroid.pruefungAus({'convId': 'notfall', 'schluessel': ['c:nf1']}), isNull, reason: 'ohne start');
+      expect(NotfallAndroid.pruefungAus({'convId': 'notfall', 'start': 5, 'schluessel': []}), isNull);
+      expect(NotfallAndroid.pruefungAus({'convId': 'notfall', 'start': 5, 'schluessel': [null]}), isNull);
+      expect(NotfallAndroid.pruefungAus({'convId': 'notfall', 'clientMsgId': 'nf1', 'serverId': 5}), isNull, reason: 'altes Format');
       expect(NotfallAndroid.pruefungAus(null), isNull);
     });
   });

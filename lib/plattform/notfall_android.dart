@@ -36,15 +36,29 @@ abstract class NotfallNativ {
   Future<bool> istBekannt(Gespraech g, Nachricht n);
 }
 
-/// Offener Alarm, dessen Stand beim Server zu pruefen ist (vor einer Wiederholung).
-typedef NotfallPruefung = ({String convId, String? clientMsgId, int? serverId});
+/// Offener Alarm, dessen Stand beim Server zu pruefen ist (vor einer Wiederholung):
+/// [start] des Alarms und alle seine Schluessel (`c:<clientMsgId>`, `s:<serverId>`).
+typedef NotfallPruefung = ({String convId, int start, List<String> schluessel});
 
-/// Beim Server nachfragen; bestaetigt (anderes Geraet), entwarnt usw. → Alarm aus.
-/// -> true = Alarm beendet.
-Future<bool> notfallStandPruefen(StoreApi api, NotfallPruefung p, {NotfallNativ nativ = const NotfallAndroid()}) async {
-  if (!await notfallErledigt(api, convId: p.convId, clientMsgId: p.clientMsgId, serverId: p.serverId)) return false;
-  await nativ.quittiert(p.convId, clientMsgId: p.clientMsgId);
-  return true;
+/// Rueckweg nach Kotlin (`standErledigt`): dieselben Werte plus die bestaetigten Schluessel.
+typedef NotfallStandMelden = Future<bool> Function(NotfallPruefung p, List<String> bestaetigt);
+
+/// Beim Server nachfragen, je Schluessel. Nur wenn ALLE erledigt sind (bestaetigt auf einem
+/// anderen Geraet, entwarnt, geloescht, abgelaufen), geht die Antwort an Kotlin; Kotlin prueft
+/// sie nochmals gegen den offenen Alarm (start, Schluessel, Frist) und stillt nur dann.
+/// Unbrauchbare Schluessel (leer, `c:null`) zaehlen nie als bestaetigt.
+/// -> true = Kotlin hat den Alarm gestillt.
+Future<bool> notfallStandPruefen(StoreApi api, NotfallPruefung p, {NotfallStandMelden? melden}) async {
+  if (p.schluessel.isEmpty) return false;
+  final bestaetigt = <String>[];
+  for (final k in p.schluessel) {
+    final cmid = k.startsWith('c:') && k.length > 2 && k != 'c:null' ? k.substring(2) : null;
+    final sid = k.startsWith('s:') ? int.tryParse(k.substring(2)) : null;
+    if (cmid == null && sid == null) return false;
+    if (!await notfallErledigt(api, convId: p.convId, clientMsgId: cmid, serverId: sid)) return false;
+    bestaetigt.add(k);
+  }
+  return (melden ?? NotfallAndroid.standErledigt)(p, bestaetigt);
 }
 
 /// Eine Lesebestaetigung aus der Warteschlange.
@@ -128,15 +142,24 @@ class NotfallAndroid implements NotfallNativ {
     );
   }
 
-  /// Auftrag „Stand pruefen“ aus Kotlin (`{convId, clientMsgId?, serverId?}`).
+  /// Auftrag „Stand pruefen“ aus Kotlin (`{convId, start, schluessel}`); unvollstaendig → null.
   static NotfallPruefung? pruefungAus(Object? p) {
     if (p is! Map || p['convId'] is! String || (p['convId'] as String).isEmpty) return null;
-    return (
-      convId: p['convId'] as String,
-      clientMsgId: p['clientMsgId'] as String?,
-      serverId: (p['serverId'] as num?)?.toInt(),
-    );
+    final start = p['start'];
+    final s = p['schluessel'];
+    if (start is! num || s is! List || s.isEmpty || s.any((k) => k is! String)) return null;
+    return (convId: p['convId'] as String, start: start.toInt(), schluessel: s.cast<String>().toList());
   }
+
+  /// Antwort an Kotlin; Kotlin entscheidet (NotfallStand.darfStillen). -> gestillt?
+  static Future<bool> standErledigt(NotfallPruefung p, List<String> bestaetigt) async =>
+      await _rufen<bool>('standErledigt', {
+        'convId': p.convId,
+        'start': p.start,
+        'schluessel': p.schluessel,
+        'bestaetigt': bestaetigt,
+      }) ??
+      false;
 
   static Future<void> textSetzen({required String convId, required String titel, required String text}) =>
       _rufen<bool>('text', {'convId': convId, 'titel': titel, 'absender': '', 'text': text});

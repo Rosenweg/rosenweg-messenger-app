@@ -77,6 +77,14 @@ object NotfallKanal {
                         NotfallAlarm.quittiert(app, call.argument<String>("convId") ?: "", call.argument<String>("clientMsgId"))
                         r.success(true)
                     }
+                    "standErledigt" -> r.success(
+                        NotfallAlarm.standErledigt(
+                            app, call.argument<String>("convId") ?: "",
+                            (call.argument<Any>("start") as? Number)?.toLong() ?: -1L,
+                            (call.argument<List<Any?>>("schluessel") ?: emptyList()).mapNotNull { it as? String }.toSet(),
+                            (call.argument<List<Any?>>("bestaetigt") ?: emptyList()).mapNotNull { it as? String }.toSet(),
+                        )
+                    )
                     "istBekannt" -> r.success(
                         NotfallAlarm.istBekannt(
                             app, call.argument<String>("convId") ?: "", call.argument<String>("clientMsgId"),
@@ -145,13 +153,13 @@ object NotfallKanal {
 
     /**
      * Vor einer Wiederholung beim Server fragen, ob die Person schon auf einem anderen Geraet
-     * bestaetigt hat bzw. entwarnt ist (GET /api/notfall/stand); Dart ruft dann "quittiert".
+     * bestaetigt hat bzw. entwarnt ist (GET /api/notfall/stand); Dart antwortet mit
+     * "standErledigt" (convId, start, schluessel, bestaetigt), Kotlin prueft die Antwort.
      * Laufende Engines mit Messenger-Dienst fragen selbst, sonst die Hintergrund-Engine.
      * Nur Haupt-Faden. -> true = Abfrage unterwegs (der Alarm wartet kurz darauf).
      */
-    fun standPruefen(c: Context, o: NotfallAlarm.Offen): Boolean {
-        if (o.clientMsgId == null && o.serverId == null) return false
-        val auftrag = mapOf("convId" to o.convId, "clientMsgId" to o.clientMsgId, "serverId" to o.serverId)
+    fun standPruefen(c: Context, p: NotfallPruefung): Boolean {
+        val auftrag = mapOf("convId" to p.convId, "start" to p.start, "schluessel" to p.schluessel.toList())
         val alle = synchronized(kanaele) { kanaele.toList() }
         if (alle.isNotEmpty()) {
             alle.forEach { it.invokeMethod("standPruefen", auftrag) }
