@@ -2,15 +2,12 @@
 // SMS-Rest (Issue #15, Punkt 7): Mehrfachauswahl, gesperrte Nummern
 // importieren/exportieren, XML-Import, Sprachnachricht, vCard, Video,
 // Kontaktfotos, Sprung zur Nachricht, Fehlertexte, Gruppenabfrage, ungueltige Nummer.
-import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rosenweg_basis/rosenweg_basis.dart';
-import 'package:rosenweg_messenger_app/messenger/protokoll.dart';
 import 'package:rosenweg_messenger_app/seiten/sms_gespraech.dart';
 import 'package:rosenweg_messenger_app/seiten/sms_verwaltung.dart';
 import 'package:rosenweg_messenger_app/sms/sms_dienst.dart';
