@@ -53,13 +53,16 @@ class AttrappeServer {
     mitgliedschaft['grp-velokeller'] = {ich: 'admin', '13': 'member', '11': 'readonly'};
     mitgliedschaft['technik'] = {ich: 'member', '11': 'admin', '13': 'member'};
     mitgliedschaft['dm-0123456789abcdef0123'] = {ich: 'member', '12': 'member'};
-    void n(String conv, String von, String? text, Duration vor, {String? prio, Map<String, dynamic>? media}) => _ablegen(conv, {
+    Map<String, dynamic> n(String conv, String von, String? text, Duration vor,
+            {String? prio, Map<String, dynamic>? media, Map<String, dynamic>? antwort}) =>
+        _ablegen(conv, {
           'senderId': von,
           'clientMsgId': 'c_${jetzt.subtract(vor).millisecondsSinceEpoch}_attr${verlauf.length}',
           'ts': jetzt.subtract(vor).millisecondsSinceEpoch,
           'body': text,
           'priority': ?prio,
           'media': ?media,
+          'replyTo': ?antwort,
         });
     // geteilte Medien in «Technik» (Gruppen-Info → Medien und Dateien), erfunden
     Map<String, dynamic> datei(String id, Uint8List bytes, String typ, String name) {
@@ -71,6 +74,17 @@ class AttrappeServer {
     n('technik', '12', 'Die neue Hausordnung', const Duration(days: 2, hours: 3), media: datei('a2', attrappePdf, 'application/pdf', 'Hausordnung.pdf'));
     n('technik', '13', null, const Duration(hours: 26), media: datei('a3', attrappeBytes(attrappeBildHaus), 'image/png', 'haus.png'));
     n('technik', '13', 'Die Heizung läuft wieder.', const Duration(hours: 3));
+    // Ankuendigungen mit langem Verlauf (mehr als eine Seite): Suche im Chat
+    // mit Nachladen, Volltextsuche, Sprung zu einem alten Zitat
+    final schluessel = n('allgemein', '11', 'Der Kellerschlüssel liegt neu im Briefkasten von Haus 9.', const Duration(days: 60));
+    for (var i = 1; i <= 110; i++) {
+      n('allgemein', '11', 'Wochenhinweis $i: Kehricht am Dienstag, Papier am Donnerstag.', Duration(days: 59) - Duration(hours: 12 * i));
+    }
+    n('allgemein', '11', 'Nachtrag: Der Ersatzschlüssel hängt im Velokeller.', const Duration(days: 2, hours: 1), antwort: {
+      'clientMsgId': schluessel['client_msg_id'],
+      'senderId': '11',
+      'preview': schluessel['body'],
+    });
     n('allgemein', '11', 'Am Samstag ist von 9 bis 12 Uhr Wasser abgestellt (Haus 9).', const Duration(days: 2));
     n('bewohner', '11', 'Wer hat einen Akkuschrauber zum Ausleihen?', const Duration(hours: 5));
     n('bewohner', '12', 'Ich, steht vor meiner Tür.', const Duration(hours: 4, minutes: 50));

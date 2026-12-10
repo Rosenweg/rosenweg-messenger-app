@@ -289,6 +289,7 @@ class Nachricht {
     this.quittung,
     this.ausstehend = false,
     this.gemeldet = 0,
+    this.empfangen,
   }) : reaktionen = reaktionen ?? {};
 
   /// `messages.id` beim Server (fuer `since`/`before`); null = live/lokal.
@@ -327,6 +328,10 @@ class Nachricht {
   /// Fremde Nachricht: schon gemeldet – 0 nichts, 1 zugestellt, 2 gelesen
   /// (je Nachricht und Stufe nur einmal, wie die PWA in localStorage).
   int gemeldet;
+
+  /// Auf diesem Geraet angekommen (Details der Nachricht); null = unbekannt
+  /// (aeltere Ablage).
+  DateTime? empfangen;
 
   /// Loest den Notfall-Alarm aus (nicht bei einer Entwarnung).
   bool get alarmiert => !istEntwarnungImNotfall && istNotfall(convId, prioritaet);
@@ -382,6 +387,7 @@ class Nachricht {
         'rcpt': quittung?.zuJson(),
         'pend': ausstehend,
         'mq': gemeldet,
+        'rx': empfangen?.millisecondsSinceEpoch,
       };
 
   factory Nachricht.ausJson(Map<String, dynamic> j) => Nachricht(
@@ -405,6 +411,7 @@ class Nachricht {
         quittung: j['rcpt'] is Map ? Quittung.ausJson(j['rcpt'] as Map) : null,
         ausstehend: j['pend'] == true,
         gemeldet: (j['mq'] as num?)?.toInt() ?? 0,
+        empfangen: j['rx'] == null ? null : zeitAus(j['rx']),
       );
 
   /// Reaktion setzen/entfernen.

@@ -328,6 +328,56 @@ Issue #15, Punkte «Bilder» und «Geteilte Medien» (Entscheid Stefan 10.12.202
 - Attrappe: Gruppe «Technik» mit zwei Bildern und einem PDF, Profilbilder als
   gezeichnete Umrisse (`lib/messenger/attrappe_bilder.dart`, keine echten Personen).
 
+## Chats und Nachrichten
+
+Issue #15, Punkt 4 (Entscheid Stefan 10.12.2026: alle Lücken zu PWA und
+Kotlin-App schliessen).
+
+- **Suche im Chat:** Lupe im Kopf (PWA `#chat-search`). Durchsucht Text und
+  Dateinamen der geladenen Nachrichten auf dem Gerät (DMs sind entschlüsselt
+  nur hier lesbar), neuester Treffer zuerst, «2 / 7», ↑/↓ (Enter/Umschalt+Enter),
+  Fundstellen markiert, aktueller Treffer umrandet. Vor dem ältesten Treffer
+  lädt ↑ ältere Seiten nach und sucht dort weiter.
+- **Volltextsuche in der Chatliste:** das Suchfeld findet Chats (auch
+  archivierte) und ab 2 Zeichen Nachrichten aller Rosenweg-Chats in der lokalen
+  Ablage (`NachrichtenSpeicher.suchen`, wie die Suche der Kotlin-App über die
+  gespiegelten Nachrichten): Chat, Absender, Ausschnitt. Tipp setzt ein
+  Sprungziel (`MessengerDienst.springen`), die Chat-Ansicht holt es ab.
+- **Springen:** `GespraechsAnsicht._springen` lädt fehlende ältere Nachrichten
+  nach, scrollt schrittweise hin (die Liste baut nur Sichtbares) und lässt die
+  Blase kurz aufleuchten (PWA `scrollToOriginal`). Genutzt von Suche, Zitat-Tipp
+  und Volltexttreffern.
+- **Chatliste verwalten** (langes Drücken/Rechtsklick, `chat_verwaltung.dart`,
+  wie die SMS-Zeilen): Anheften (oben, Nadel), Archivieren (Zeile «Archiviert»,
+  eigene Ansicht; bleibt archiviert bei neuen Nachrichten), als (un)gelesen
+  markieren (Punkt bis zum Öffnen), **auf diesem Gerät löschen** (Kotlin
+  `RosenwegHooks.gespraechGeloescht`): Nachrichten weg, der Verlauf bis zu diesem
+  Zeitpunkt kommt nicht wieder, der Chat erscheint mit der nächsten Nachricht.
+  Der **Notfall-Kanal** lässt sich weder archivieren noch löschen
+  (`MessengerDienst.darfAusblenden`): dort kommen Alarme an, die niemand
+  übersehen darf.
+- **Entwürfe:** angefangener Text bleibt je Chat (gedämpft gespeichert, beim
+  Schliessen sicher), die Liste zeigt «Entwurf: …» (Kotlin `saveSmsDraft`).
+- **Nachrichtenmenü** zusätzlich: Text auswählen, Teilen (Anhang über
+  `dateiTeilen` der Basis, Text über share_plus; ohne Teilen-Menü in die
+  Zwischenablage), Anhang speichern, Details (gesendet, auf diesem Gerät
+  empfangen, bearbeitet, Status, zugestellt/gelesen «x von y», Namen nur aus
+  live eingetroffenen Bestätigungen), Auswählen, Für mich löschen. **Mehrfachauswahl:**
+  mehrere kopieren (`[Zeit] Name: Text`), Anhänge speichern, für mich löschen,
+  für alle löschen (wenn erlaubt).
+- **Nur auf diesem Gerät** liegt das alles im `index` (Abschnitt `lokal`:
+  `pin`, `archiv`, `ungelesen`, `entwurf`, `geleert`, `verborgen`); der Server
+  kennt es nicht, ein anderes Gerät hat seinen eigenen Stand.
+- **Bild aus der Zwischenablage:** Strg/Cmd+V im Eingabefeld sendet ein Bild
+  (PWA `dateiAusZwischenablage`), dazu «Bild aus der Zwischenablage» im
+  Anhang-Menü und auf Android Bilder direkt von der Tastatur
+  (`contentInsertionConfiguration`). Paket `pasteboard` (Apache-2.0, alle sechs
+  Plattformen).
+- **Verbindungsband:** ohne Verbindung zusätzlich «Bist du im WLAN
+  **Rosenweg**?» (PWA `setConn`), nicht bei Ablehnung durch den Server.
+- Attrappe: «Ankündigungen» mit langem Verlauf (mehr als eine Seite) und einem
+  Nachtrag, der die älteste Nachricht zitiert.
+
 ## Lokale Ablage
 
 JSON-Dateien je Gespräch (höchstens 2000 Nachrichten), atomar geschrieben,

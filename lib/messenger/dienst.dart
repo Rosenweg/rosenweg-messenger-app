@@ -710,7 +710,10 @@ class MessengerDienst extends ChangeNotifier {
       // Notfall bestaetigt nur „Verstanden“
       if (!(n.alarmiert && notfall?.nachricht.clientMsgId == n.clientMsgId)) _melden(g, n, gelesen: true);
     }
-    if (g.ungelesen != 0) {
+    // „als ungelesen markiert“ gilt bis zum naechsten Oeffnen
+    final markiert = speicher.alsUngelesen.contains(id);
+    if (markiert) speicher.ungelesenMarkieren(id, false);
+    if (g.ungelesen != 0 || markiert) {
       g.ungelesen = 0;
       speicher.gespraechGeaendert();
       _ungelesenMelden();
@@ -1063,6 +1066,103 @@ class MessengerDienst extends ChangeNotifier {
   bool darfLoeschen(Gespraech g, Nachricht n) => !n.geloescht && (n.senderId == eigeneId || g.rolle == 'admin' || istAdmin);
 
   bool darfBearbeiten(Gespraech g, Nachricht n) => !n.geloescht && !g.istDm && n.senderId == eigeneId && n.text != null;
+
+  // ── Nur auf diesem Geraet (Chatliste, Entwuerfe, Suche) ──
+
+  /// Darf ein Chat archiviert oder lokal geloescht werden? Der Notfall-Kanal
+  /// nie: dort kommen Alarme und Entwarnungen an, die niemand uebersehen
+  /// darf. Archiviert oder geloescht waere er aus der Liste verschwunden und
+  /// ein neuer Notfall faende ihn nicht dort, wo alle ihn suchen.
+  bool darfAusblenden(Gespraech g) => !g.istNotfallKanal;
+
+  bool angeheftet(String convId) => speicher.angeheftet.contains(convId);
+  bool archiviert(String convId) => speicher.archiv.contains(convId);
+
+  /// Ungelesen: neue Nachrichten oder von Hand markiert.
+  bool ungelesen(Gespraech g) => g.ungelesen > 0 || speicher.alsUngelesen.contains(g.id);
+
+  void anheften(String convId, bool ja) {
+    speicher.anheften(convId, ja);
+    notifyListeners();
+  }
+
+  void archivieren(String convId, bool ja) {
+    final g = speicher.gespraech(convId);
+    if (ja && (g == null || !darfAusblenden(g))) return;
+    speicher.archivieren(convId, ja);
+    notifyListeners();
+  }
+
+  /// Als ungelesen markieren (bis zum naechsten Oeffnen).
+  void alsUngelesen(String convId) {
+    speicher.ungelesenMarkieren(convId, true);
+    notifyListeners();
+  }
+
+  /// Als gelesen markieren, ohne den Chat zu oeffnen.
+  Future<void> alsGelesen(String convId) async {
+    final g = speicher.gespraech(convId);
+    if (g == null) return;
+    speicher.ungelesenMarkieren(convId, false);
+    if (g.ungelesen != 0) {
+      g.ungelesen = 0;
+      speicher.gespraechGeaendert();
+      _ungelesenMelden();
+      try {
+        await api.gelesen(convId);
+      } catch (e) {
+        Protokoll.schreiben('Messenger: gelesen', e);
+      }
+    }
+    notifyListeners();
+  }
+
+  /// Chat nur auf diesem Geraet loeschen (Kotlin RosenwegHooks.gespraechGeloescht):
+  /// die anderen und der Server behalten alles; mit der naechsten Nachricht
+  /// erscheint der Chat wieder. Nicht beim Notfall-Kanal ([darfAusblenden]).
+  Future<bool> lokalLoeschen(String convId) async {
+    final g = speicher.gespraech(convId);
+    if (g == null || !darfAusblenden(g)) return false;
+    await alsGelesen(convId);
+    speicher.verlaufLokalLoeschen(convId);
+    if (_aktiv == convId) _aktiv = null;
+    notifyListeners();
+    return true;
+  }
+
+  /// Nachrichten nur hier entfernen („Für mich löschen“).
+  void fuerMichLoeschen(String convId, Iterable<String> clientMsgIds) {
+    speicher.verbergen(convId, clientMsgIds);
+    notifyListeners();
+  }
+
+  String? entwurf(String convId) => speicher.entwurf(convId);
+
+  /// Entwurf merken. [spaeter]: Liste erst nach dem laufenden Bild
+  /// auffrischen (beim Schliessen des Chats).
+  void entwurfSetzen(String convId, String text, {bool spaeter = false}) {
+    if (!speicher.entwurfSetzen(convId, text)) return;
+    if (spaeter) {
+      scheduleMicrotask(notifyListeners);
+    } else {
+      notifyListeners();
+    }
+  }
+
+  /// Volltextsuche ueber die Nachrichten auf diesem Geraet.
+  List<Nachricht> suchen(String q) =>
+      [for (final n in speicher.suchen(q)) if (speicher.gespraech(n.convId) != null && !unlesbar(n)) n];
+
+  final _sprung = <String, String>{};
+
+  /// Chat an einer Nachricht oeffnen (Suche): die Ansicht holt das Ziel mit
+  /// [sprungNehmen].
+  void springen(String convId, String clientMsgId) {
+    _sprung[convId] = clientMsgId;
+    notifyListeners();
+  }
+
+  String? sprungNehmen(String convId) => _sprung.remove(convId);
 
   // ── Ende ──
 

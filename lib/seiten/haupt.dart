@@ -217,6 +217,8 @@ class KrisenBand extends StatelessWidget {
 }
 
 /// Verbindung fehlt oder abgelehnt: Satz und „Neu verbinden“. Lesen geht weiter.
+/// Ohne Verbindung der Hinweis der PWA (setConn): der Messenger laeuft auch
+/// ohne Internet, aber nur im WLAN Rosenweg.
 class VerbindungsBand extends StatelessWidget {
   const VerbindungsBand({super.key, required this.dienst});
   final MessengerDienst dienst;
@@ -233,8 +235,19 @@ class VerbindungsBand extends StatelessWidget {
           Icon(verbinde ? Icons.sync : Icons.wifi_off, size: 18, color: verbinde ? f.onSurfaceVariant : f.onErrorContainer),
           const SizedBox(width: 8),
           Expanded(
-            child: Text(verbindungsText(dienst),
-                style: TextStyle(color: verbinde ? f.onSurfaceVariant : f.onErrorContainer)),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+              Text(verbindungsText(dienst), style: TextStyle(color: verbinde ? f.onSurfaceVariant : f.onErrorContainer)),
+              if (dienst.stand == DienstStand.getrennt)
+                Text.rich(
+                  key: const Key('wlan-hinweis'),
+                  TextSpan(children: [
+                    const TextSpan(text: 'Bist du im WLAN '),
+                    const TextSpan(text: 'Rosenweg', style: TextStyle(fontWeight: FontWeight.w700)),
+                    const TextSpan(text: '?'),
+                  ]),
+                  style: TextStyle(color: f.onErrorContainer, fontSize: 12.5),
+                ),
+            ]),
           ),
           if (!verbinde && dienst.stand != DienstStand.widerrufen)
             TextButton(onPressed: () => dienst.neuVerbinden(erzwingen: true), child: const Text('Neu verbinden')),

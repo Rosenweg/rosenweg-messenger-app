@@ -9,6 +9,7 @@ import 'package:rosenweg_basis/rosenweg_basis.dart';
 
 import '../messenger/dienst.dart';
 import '../messenger/protokoll.dart';
+import 'nachricht_aktionen.dart' show zwischenablageBild;
 
 /// Groesse lesbar (wie `fmtSize` der PWA).
 String groesseKurz(Object? n) {
@@ -161,6 +162,12 @@ Future<bool> anhangSenden(BuildContext context, MessengerDienst d, String convId
           ListTile(leading: const Icon(Icons.photo_camera_outlined), title: const Text('Foto aufnehmen'), onTap: () => Navigator.pop(c, 'foto')),
         ListTile(leading: const Icon(Icons.image_outlined), title: const Text('Bild wählen'), onTap: () => Navigator.pop(c, 'bild')),
         ListTile(leading: const Icon(Icons.attach_file), title: const Text('Datei wählen'), onTap: () => Navigator.pop(c, 'datei')),
+        ListTile(
+          key: const Key('anhang-zwischenablage'),
+          leading: const Icon(Icons.content_paste),
+          title: const Text('Bild aus der Zwischenablage'),
+          onTap: () => Navigator.pop(c, 'ablage'),
+        ),
       ]),
     ),
   );
@@ -168,6 +175,9 @@ Future<bool> anhangSenden(BuildContext context, MessengerDienst d, String convId
   DateiDaten? f;
   if (wahl == 'foto') {
     f = await fotoAufnehmen(context);
+  } else if (wahl == 'ablage') {
+    f = await zwischenablageBild();
+    if (f == null && context.mounted) zeigeMeldung(context, 'In der Zwischenablage liegt kein Bild.');
   } else {
     final l = await dateienWaehlen(context,
         arten: wahl == 'bild' ? const [DateiArt.bilder] : const [], hoechstens: MessengerDienst.medienHoechstens);
