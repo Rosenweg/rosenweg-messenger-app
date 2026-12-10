@@ -17,6 +17,7 @@ import 'plattform/notfall_android.dart';
 import 'plattform/notfall_hintergrund.dart';
 import 'plattform/system_hinweise.dart';
 import 'seiten/haupt.dart';
+import 'seiten/vorfuehrung.dart';
 
 /// rosenwegStarten (rosenweg_basis): Logdatei, Fehlerfang, Anmeldung
 /// (Anmeldeschirm mit Karte, QR, Konto; an Stationen still per Kerberos;
@@ -36,6 +37,8 @@ Future<void> main(List<String> args) async {
     appAngaben,
     (sitzung) => Haupt(sitzung: sitzung),
     sitzung: attrappe ? RosenwegSitzung(appAngaben, transport: Attrappe()) : null,
+    // Play-Fassung: Startseite mit "Anmelden" und "Vorführung ansehen" (ohne Konto)
+    ohneAnmeldung: rosenwegPlayBuild ? (sitzung) => StartOhneAnmeldung(sitzung: sitzung) : null,
   );
 }
 

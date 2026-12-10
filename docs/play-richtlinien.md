@@ -112,10 +112,14 @@ Erklärung für die Console (Permissions Declaration Form, Kernfunktion
 > receives SMS/MMS only in that role; on private phones the SMS components are
 > disabled and no SMS permission is requested.
 
-**Risiko:** Play prüft, ob die App als Standard-SMS-App nutzbar ist. Auf einem
-privaten Prüfgerät ist sie das absichtlich nicht. Falls Play deshalb ablehnt:
-eine Play-Fassung ohne SMS-Berechtigungen bauen (Flavor) und die SMS-Fassung
-nur über Rosenweg /apps verteilen.
+**Entschieden 10.12.2026 (Stefan): Play-Fassung ohne SMS.** Das AAB für Play
+wird mit `-ProsenwegPlay=true` gebaut (rosenweg_basis `app.yml`); dann legt
+`android/app/src/play/AndroidManifest.xml` alle SMS/MMS-Rechte
+(`READ_SMS`, `SEND_SMS`, `RECEIVE_SMS`, `RECEIVE_MMS`, `RECEIVE_WAP_PUSH`,
+`READ_PHONE_STATE`, `READ_CONTACTS`) und SMS-Bausteine ab, und
+`SmsModus.geteilt` ist immer falsch (`BuildConfig.ROSENWEG_PLAY`). Die
+Formular-Erklärung oben braucht es für Play damit nicht. Die SMS-Fassung für
+geteilte Telefone gibt es weiter als APK über Rosenweg /apps.
 
 ## Firebase / FCM
 
@@ -128,3 +132,21 @@ den Berechtigungen.
 Möglich, aber nicht angeschlossen: ein FCM-Topic `rosenweg-notfall` im
 gemeinsamen Projekt, das alle Rosenweg-Apps abonnieren, damit ein Notfall auch
 ohne Gerätetoken je App ankommt. Weder App noch Server nutzen es bisher.
+
+## Zugang für die Prüfung (Play Console: „App-Zugriff“)
+
+Kein Prüfkonto (Entscheid Stefan 10.12.2026): Ein echtes Konto sähe das
+Personenverzeichnis und die echten Ankündigungen. Stattdessen zeigt die
+Play-Fassung (`rosenwegPlayBuild`) vor der Anmeldung eine Startseite mit
+„Anmelden“ und „Vorführung ansehen“ (`lib/seiten/vorfuehrung.dart`); die
+Vorführung läuft mit erfundenen Daten ohne Server (wie `RW_ATTRAPPE`).
+
+Text für die Console („Weitere Informationen“, englisch):
+
+> The app is for residents of the Rosenweg housing cooperative; accounts are
+> created by the cooperative's committee, so no reviewer account can be
+> provided. To review all features without an account, tap "Vorführung
+> ansehen" (Demo) on the start screen. The demo uses invented people and
+> messages, works offline and sends nothing. Group chats, the announcement
+> channel, the emergency channel and direct messages can be opened and used
+> there.

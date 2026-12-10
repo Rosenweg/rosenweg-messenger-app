@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Play-Fassung (Gradle -ProsenwegPlay=true, rosenweg_basis app.yml): ohne SMS/MMS.
+     Google Play erlaubt SMS-Rechte nur Apps, die beim Pruefen Standard-SMS-App sind;
+     der Messenger ist das nur auf geteilten Rosenweg-Telefonen. Die SMS-Fassung gibt es
+     weiter ueber Rosenweg /apps (APK). Entscheid Stefan 10.12.2026. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <uses-permission android:name="android.permission.READ_SMS" tools:node="remove" />
+    <uses-permission android:name="android.permission.SEND_SMS" tools:node="remove" />
+    <uses-permission android:name="android.permission.RECEIVE_SMS" tools:node="remove" />
+    <uses-permission android:name="android.permission.RECEIVE_MMS" tools:node="remove" />
+    <uses-permission android:name="android.permission.RECEIVE_WAP_PUSH" tools:node="remove" />
+    <uses-permission android:name="android.permission.WRITE_SMS" tools:node="remove" />
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" tools:node="remove" />
+    <uses-permission android:name="android.permission.READ_CONTACTS" tools:node="remove" />
+    <application>
+        <activity-alias android:name=".SmsEingang" tools:node="remove" />
+        <receiver android:name=".sms.SmsEmpfang" tools:node="remove" />
+        <receiver android:name="com.android.mms.transaction.PushReceiver" tools:node="remove" />
+        <service android:name=".sms.KopflosSenden" tools:node="remove" />
+        <service android:name="com.android.mms.transaction.TransactionService" tools:node="remove" />
+        <receiver android:name=".sms.MmsEmpfang" tools:node="remove" />
+        <receiver android:name=".sms.MmsGesendet" tools:node="remove" />
+        <receiver android:name=".sms.SmsGesendet" tools:node="remove" />
+        <receiver android:name=".sms.SmsZugestellt" tools:node="remove" />
+        <receiver android:name=".sms.MeldungAktion" tools:node="remove" />
+        <receiver android:name=".sms.GeplantWecker" tools:node="remove" />
+        <receiver android:name=".sms.GeplantNeuStellen" tools:node="remove" />
+    </application>
+</manifest>
