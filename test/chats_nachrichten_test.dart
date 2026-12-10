@@ -524,7 +524,7 @@ void main() {
     });
   });
 
-  testWidgets('Verbindungsband: ohne Verbindung «Bist du im WLAN Rosenweg?»', (t) async {
+  testWidgets('Verbindungsband: ohne Verbindung Hinweis auf das WLAN Rosenweg', (t) async {
     server = AttrappeServer(antwortVerzoegerung: null);
     d = MessengerDienst(
       zugang: AttrappeZugang(),
@@ -542,7 +542,7 @@ void main() {
 
     await band(DienstStand.getrennt);
     expect(find.byKey(const Key('wlan-hinweis')), findsOneWidget);
-    expect(find.text('Bist du im WLAN Rosenweg?'), findsOneWidget);
+    expect(find.text('Wenn das Internet ausgefallen ist: Im WLAN Rosenweg geht der Messenger trotzdem.'), findsOneWidget);
     await band(DienstStand.verbinde);
     expect(find.byKey(const Key('wlan-hinweis')), findsNothing);
     await band(DienstStand.abgelehnt);

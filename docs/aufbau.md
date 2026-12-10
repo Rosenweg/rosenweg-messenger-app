@@ -373,8 +373,10 @@ Kotlin-App schliessen).
   Anhang-Menü und auf Android Bilder direkt von der Tastatur
   (`contentInsertionConfiguration`). Paket `pasteboard` (Apache-2.0, alle sechs
   Plattformen).
-- **Verbindungsband:** ohne Verbindung zusätzlich «Bist du im WLAN
-  **Rosenweg**?» (PWA `setConn`), nicht bei Ablehnung durch den Server.
+- **Verbindungsband:** ohne Verbindung «Keine Verbindung zum Rosenweg.» und
+  darunter «Wenn das Internet ausgefallen ist: Im WLAN **Rosenweg** geht der
+  Messenger trotzdem.» (nicht bei Ablehnung durch den Server). Bewusst nicht die
+  Frage der PWA «Bist du im WLAN Rosenweg?» (Entscheid Stefan 10.12.2026).
 - Attrappe: «Ankündigungen» mit langem Verlauf (mehr als eine Seite) und einem
   Nachtrag, der die älteste Nachricht zitiert.
 

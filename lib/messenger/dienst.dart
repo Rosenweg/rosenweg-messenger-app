@@ -256,7 +256,7 @@ class MessengerDienst extends ChangeNotifier {
     } catch (e) {
       _verbindetGerade = false;
       Protokoll.schreiben('Messenger: Verbindung ging nicht', e);
-      _spaeter('Keine Verbindung – bist du im WLAN Rosenweg?');
+      _spaeter('Keine Verbindung zum Rosenweg.');
     }
   }
 

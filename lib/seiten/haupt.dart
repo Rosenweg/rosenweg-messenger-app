@@ -217,8 +217,10 @@ class KrisenBand extends StatelessWidget {
 }
 
 /// Verbindung fehlt oder abgelehnt: Satz und „Neu verbinden“. Lesen geht weiter.
-/// Ohne Verbindung der Hinweis der PWA (setConn): der Messenger laeuft auch
-/// ohne Internet, aber nur im WLAN Rosenweg.
+/// Ohne Verbindung ein Hinweis fuer den Internetausfall: der Messenger laeuft
+/// dann im WLAN Rosenweg weiter (Server im Rosenweg). Bewusst keine Frage
+/// „Bist du im WLAN?“ wie die PWA – unterwegs ist das meist nicht die Ursache
+/// (Entscheid Stefan 10.12.2026).
 class VerbindungsBand extends StatelessWidget {
   const VerbindungsBand({super.key, required this.dienst});
   final MessengerDienst dienst;
@@ -241,9 +243,9 @@ class VerbindungsBand extends StatelessWidget {
                 Text.rich(
                   key: const Key('wlan-hinweis'),
                   TextSpan(children: [
-                    const TextSpan(text: 'Bist du im WLAN '),
+                    const TextSpan(text: 'Wenn das Internet ausgefallen ist: Im WLAN '),
                     const TextSpan(text: 'Rosenweg', style: TextStyle(fontWeight: FontWeight.w700)),
-                    const TextSpan(text: '?'),
+                    const TextSpan(text: ' geht der Messenger trotzdem.'),
                   ]),
                   style: TextStyle(color: f.onErrorContainer, fontSize: 12.5),
                 ),
