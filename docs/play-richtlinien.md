@@ -132,3 +132,21 @@ den Berechtigungen.
 Möglich, aber nicht angeschlossen: ein FCM-Topic `rosenweg-notfall` im
 gemeinsamen Projekt, das alle Rosenweg-Apps abonnieren, damit ein Notfall auch
 ohne Gerätetoken je App ankommt. Weder App noch Server nutzen es bisher.
+
+## Zugang für die Prüfung (Play Console: „App-Zugriff“)
+
+Kein Prüfkonto (Entscheid Stefan 10.12.2026): Ein echtes Konto sähe das
+Personenverzeichnis und die echten Ankündigungen. Stattdessen zeigt die
+Play-Fassung (`rosenwegPlayBuild`) vor der Anmeldung eine Startseite mit
+„Anmelden“ und „Vorführung ansehen“ (`lib/seiten/vorfuehrung.dart`); die
+Vorführung läuft mit erfundenen Daten ohne Server (wie `RW_ATTRAPPE`).
+
+Text für die Console („Weitere Informationen“, englisch):
+
+> The app is for residents of the Rosenweg housing cooperative; accounts are
+> created by the cooperative's committee, so no reviewer account can be
+> provided. To review all features without an account, tap "Vorführung
+> ansehen" (Demo) on the start screen. The demo uses invented people and
+> messages, works offline and sends nothing. Group chats, the announcement
+> channel, the emergency channel and direct messages can be opened and used
+> there.
