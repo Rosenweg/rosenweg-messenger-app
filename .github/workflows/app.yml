@@ -76,6 +76,10 @@ jobs:
       # /api/stations/<id>/apps, z. B. rosenweg-salz). Gesetzt: nach jedem
       # Release ein PR in os-stationen mit pakete/<app>/paket.conf. Leer: keiner.
       stationen_seite: ""
+      # Google Play (rosenweg-basis README "Google Play"): beim Release AAB ohne Rosenweg Updater,
+      # Upload mit PLAY_DIENSTKONTO_JSON in die Spur internal (Entwurf). Ohne Secret nur Artefakt
+      # rosenweg-messenger-app-play (erster Upload von Hand in der Play-Konsole).
+      play: true
       mac: ${{ github.event_name == 'workflow_dispatch' && inputs.mac }}
       alle_bauen: ${{ github.event_name == 'workflow_dispatch' && inputs.alle_bauen }}
     # nur bei Push auf main; bei pull_request leer (Debug-Signatur)
@@ -91,6 +95,7 @@ jobs:
       NOTAR_ISSUER: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.veroeffentlichen)) && secrets.NOTAR_ISSUER || '' }}
       WINDOWS_ZERTIFIKAT_PFX: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.veroeffentlichen)) && secrets.WINDOWS_ZERTIFIKAT_PFX || '' }}
       WINDOWS_ZERTIFIKAT_PASSWORT: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.veroeffentlichen)) && secrets.WINDOWS_ZERTIFIKAT_PASSWORT || '' }}
+      PLAY_DIENSTKONTO_JSON: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.veroeffentlichen)) && secrets.PLAY_DIENSTKONTO_JSON || '' }}
       # GitHub App "Rosenweg Pakete": Runner-Liste (Job wahl, immer) und os-stationen (stationen_seite)
       PAKETE_APP_ID: ${{ secrets.PAKETE_APP_ID }}
       PAKETE_APP_KEY: ${{ secrets.PAKETE_APP_KEY }}
