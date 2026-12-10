@@ -129,6 +129,8 @@ class MeldungAktion : BroadcastReceiver() {
         val adresse = intent.getStringExtra("adresse") ?: ""
         val p = goAsync()
         Thread {
+            // nach der Direktantwort bleibt die Meldung mit der Antwort stehen (wie der Fork)
+            var stehen = false
             try {
                 val leser = SmsLeser(c)
                 when (intent.action) {
@@ -136,8 +138,10 @@ class MeldungAktion : BroadcastReceiver() {
                         val text = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(SmsMeldungen.ANTWORT)?.toString()
                         if (!text.isNullOrBlank()) {
                             val adressen = leser.gespraeche(tid).firstOrNull()?.get("adressen") as? List<*>
+                            val gesendet = if (SmsZusatz.einfacheZeichen(c)) SmsSenden.einfach(text) else text
                             SmsSenden.sendenJetzt(c, adressen?.map { it.toString() } ?: listOf(adresse), text, SmsZusatz.simFuer(c, tid), emptyList())
                             leser.gelesen(tid, true)
+                            stehen = SmsMeldungen.antwortZeigen(c, tid, gesendet)
                         }
                     }
                     SmsMeldungen.AKTION_GELESEN -> leser.gelesen(tid, true)
@@ -149,7 +153,7 @@ class MeldungAktion : BroadcastReceiver() {
             } catch (e: Exception) {
                 SmsKanal.melden(mapOf("art" to "fehler", "text" to (e.message ?: "Fehler")))
             } finally {
-                SmsMeldungen.weg(c, tid)
+                if (!stehen) SmsMeldungen.weg(c, tid)
                 SmsKanal.melden(mapOf("art" to "geaendert"))
                 p.finish()
             }

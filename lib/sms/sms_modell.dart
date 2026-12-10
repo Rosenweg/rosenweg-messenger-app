@@ -217,6 +217,10 @@ class SmsEinstellungen {
   bool get zustellberichte => _b('zustellberichte', false);
   bool get langAlsMms => _b('langAlsMms', false);
   bool get gruppenMms => _b('gruppenMms', true);
+
+  /// Gruppen-MMS schon gewaehlt (Abfrage beim ersten Gruppenversand oder
+  /// Schalter in den Einstellungen), wie isGroupMessageMmsPreferenceResolved des Forks.
+  bool get gruppenMmsEntschieden => _m['gruppenMms'] is bool;
   bool get papierkorb => _b('papierkorb', false);
   bool get archivBehalten => _b('archivBehalten', false);
   bool get unbekannteSperren => _b('unbekannteSperren', false);
@@ -309,6 +313,32 @@ bool gleicheNummer(String a, String b) {
 bool istKurznummerMitBuchstaben(String a) =>
     !RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(a) && a.runes.any((r) => RegExp(r'[A-Za-zÄÖÜäöü]').hasMatch(String.fromCharCode(r)));
 
+/// Hinweis zu einer Nummer, auf die man nicht senden kann (InvalidNumberDialog
+/// des Forks); null = in Ordnung. Mail-Adressen gehen (MMS an E-Mail).
+String? ungueltigeNummer(String a) {
+  final t = a.trim();
+  if (t.isEmpty) return 'Keine Nummer.';
+  if (RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(t)) return null;
+  if (istKurznummerMitBuchstaben(t)) return kurznummerHinweis;
+  if (t.replaceAll(RegExp(r'\D'), '').length < 3) return '„$t“ ist keine gültige Telefonnummer.';
+  return null;
+}
+
+/// Text des Forks (invalid_short_code_desc) auf Deutsch.
+const kurznummerHinweis = 'Auf Kurznummern antwortet man nur, wenn sie aus Ziffern bestehen wie «503501», '
+    'nicht bei Namen oder Buchstaben und Ziffern wie «AB-CD0».';
+
+/// Gesperrte Nummern aus einer Datei: getrennt mit Komma (Export des Forks),
+/// Strichpunkt oder Zeilenumbruch; ohne Doppelte.
+List<String> nummernAus(String text) {
+  final l = <String>[];
+  for (final t in text.split(RegExp(r'[,;\r\n]'))) {
+    final n = nummerNormal(t);
+    if (n.isNotEmpty && !l.any((x) => x == n)) l.add(n);
+  }
+  return l;
+}
+
 /// Empfaenger aus einem Eingabefeld: getrennt mit Komma, Strichpunkt oder Zeilenumbruch.
 List<String> empfaengerAus(String s) => [
       for (final t in s.split(RegExp(r'[,;\n]')))
@@ -358,6 +388,30 @@ List<VKarte> vcardLesen(String text) {
     }
   }
   return l;
+}
+
+String _vcardWert(String s) => s.replaceAll('\\', '\\\\').replaceAll(',', '\\,').replaceAll(';', '\\;').replaceAll('\n', '\\n');
+
+/// Kontakt als vCard 3.0 zum Senden (MMS-Anhang text/x-vcard).
+String vcardSchreiben(SmsKontakt k) {
+  final teile = k.name.trim().split(RegExp(r'\s+'));
+  final nach = teile.length > 1 ? teile.last : k.name.trim();
+  final vor = teile.length > 1 ? teile.sublist(0, teile.length - 1).join(' ') : '';
+  return [
+    'BEGIN:VCARD',
+    'VERSION:3.0',
+    'N:${_vcardWert(nach)};${_vcardWert(vor)};;;',
+    'FN:${_vcardWert(k.name.trim())}',
+    for (final n in k.nummern) 'TEL;TYPE=CELL:$n',
+    'END:VCARD',
+    '',
+  ].join('\r\n');
+}
+
+/// Dateiname fuer eine vCard ("Anna Muster.vcf").
+String vcardName(SmsKontakt k) {
+  final n = k.name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '').trim();
+  return '${n.isEmpty ? 'kontakt' : n}.vcf';
 }
 
 /// Stichwoerter-Datei (Export/Import): eine Zeile je Stichwort.

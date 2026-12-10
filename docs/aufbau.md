@@ -246,32 +246,43 @@ Papierkorb (Wiederherstellen, Leeren, nach 30 Tagen weg), Nummern sperren
 (Sperrliste von Android), unbekannte Nummern sperren, Stichwörter sperren
 (Import/Export als Textdatei), geplante Nachrichten, Entwürfe, Zeichenzähler,
 einfache Zeichen, Enter sendet, Zustellberichte, lange Nachricht als MMS,
-Gruppen-MMS, MMS-Grösse mit Bildverkleinerung, Sichtbarkeit auf dem
+Gruppen-MMS, MMS-Grösse mit Bild- und Videoverkleinerung, Sichtbarkeit auf dem
 Sperrbildschirm, Umbenennen, Details/Eigenschaften, Text auswählen, Kopieren,
 Weiterleiten, Teilen, Anhang speichern, gelesen/ungelesen, Nummer wählen und
 kopieren, zum Kontakt hinzufügen, vCard ansehen, Sprachnachricht abspielen,
-Suche, Export/Import von SMS und MMS (JSON wie Fossify Messages),
+Suche, Export/Import von SMS und MMS (JSON wie Fossify Messages, Import auch XML),
 Verknüpfungen, eigene Benachrichtigung je Gespräch, Personen verwalten,
 erneut senden, Meldung „nicht gesendet“.
 
+### Seit Issue #15, Punkt 7 (Entscheid Stefan 10.12.2026)
+
+| Funktion | Kotlin | Dart |
+|---|---|---|
+| Mehrfachauswahl im Gespräch (Auswählen im Nachrichtenmenü, Alle auswählen, Kopieren, Teilen, Anhänge speichern, Löschen) | – | `SmsAuswahlLeiste` in `sms_gespraech.dart` |
+| Mehrfachauswahl in der Liste (Auswählen im Gesprächsmenü, Alle auswählen, gelesen/ungelesen, anheften/lösen, archivieren, Nummern sperren, löschen) | – | `SmsListenAuswahlLeiste` in `sms_verwaltung.dart`, `GespraechsListe` |
+| Gesperrte Nummern importieren/exportieren (Textdatei, mit Komma wie der Fork; Import nimmt auch Zeilen/Strichpunkt) | – | `SmsDienst.nummernImport/nummernExport`, `nummernAus` |
+| Import aus XML (SMS Backup & Restore, SMS **und** MMS; SAX, ohne externe Entitäten) | `XmlSicherung` → gleiches Einlesen wie JSON | `smsImportieren` |
+| Sprachnachricht aufnehmen (AMR-NB/3GPP, `audio/3gpp`, stoppt an der MMS-Grenze; `RECORD_AUDIO` nur im Haupt-Manifest, Play-Manifest entfernt es) | `Aufnahme` (MediaRecorder) | `sprachnachrichtAufnehmen` |
+| Kontakt als vCard 3.0 senden | – | `kontaktWaehlen`, `vcardSchreiben` |
+| Videos für das MMS-Limit verkleinern (H.264/AAC in MP4, Höhe 480→144, Bitrate aus Grenze und Länge) | `VideoVerkleinern` (androidx.media3 Transformer, Apache-2.0) | `mmsTauglich(video:)` |
+| Kontaktfotos in Liste, Kopf, Personen, Suche und Meldung | `SmsLeser.foto`, `SmsMeldungen` (Person-Icon, grosses Bild) | `SmsBild` mit `RundBild` aus `bilder.dart` |
+| Suche springt zur Nachricht (lädt ältere nach, leuchtet kurz) | – | `SmsGespraechsAnsicht(ziel:)`, `SmsDienst.nachrichtenBis` |
+| Ausführliche Fehlertexte beim Senden („… (S4/38)“, „… (M4/500)“) in Blase, Eigenschaften und Meldung | `SendeFehler`, Zusatz `sendefehler` | `SmsDienst.fehlerText` |
+| Nach der Direktantwort bleibt die Meldung mit der Antwort stehen | `SmsMeldungen.antwortZeigen` | – |
+| Erster Gruppenversand: Gruppen-MMS oder einzeln (danach Schalter in den Einstellungen) | – | `gruppenAbfrage`, `SmsEinstellungen.gruppenMmsEntschieden` |
+| Hinweis bei ungültiger Nummer (Kurznummer mit Buchstaben, zu kurz) | – | `ungueltigeNummer`, `ungueltigeNummerZeigen` |
+
+Tests: `test/sms_rest_test.dart` (Fake-Kanal), Kotlin
+`SendeFehlerTest`, `XmlSicherungTest`, `VideoVerkleinernTest`.
+
 ### Fehlt noch (SMS)
 
-- Mehrfachauswahl (Gespräche und Nachrichten markieren, „Alle auswählen“);
-  die Aktionen gibt es je Gespräch bzw. Nachricht.
-- Gesperrte **Nummern** importieren/exportieren (Stichwörter gehen).
-- Import aus XML (SMS Backup & Restore); nur JSON.
-- Sprachnachricht aufnehmen und Kontakt (vCard) als Anhang senden.
-- Videos werden für das MMS-Limit nicht verkleinert (nur Bilder).
-- Kontaktfotos als Bild in Liste und Meldung (es gibt Initialen).
-- Suche öffnet das Gespräch, springt aber nicht zur Nachricht.
-- Ausführliche Fehlertexte beim Senden (SendingErrors.kt); es kommt ein
-  allgemeiner Hinweis.
-- Nach einer Direktantwort verschwindet die Meldung (im Fork bleibt sie mit
-  der Antwort stehen).
 - Kein lokaler Spiegel der SMS (Room im Fork): sehr grosse Posteingänge laden
-  die Liste langsamer.
+  die Liste langsamer. Bewusst nicht gebaut: ohne Messung auf einem geteilten
+  Telefon nicht nötig und nicht klein machbar.
 - Noch nicht auf einem geteilten Telefon mit SIM ausprobiert (nur Build und
-  Tests mit Fake-Kanal).
+  Tests mit Fake-Kanal) – besonders Aufnahme, Videoverkleinern, Fehlertexte
+  und die stehenbleibende Meldung nach der Direktantwort.
 
 ## Gruppen-Info und Kontakt
 

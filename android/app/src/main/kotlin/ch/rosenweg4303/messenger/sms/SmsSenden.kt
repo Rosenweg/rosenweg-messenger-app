@@ -177,7 +177,14 @@ class SmsGesendet : BroadcastReceiver() {
         Thread {
             try {
                 SmsSenden.typSetzen(app, uri, if (ok) Sms.MESSAGE_TYPE_SENT else Sms.MESSAGE_TYPE_FAILED)
-                if (!ok && uri != null) SmsMeldungen.sendenFehlgeschlagen(app, uri)
+                // ausfuehrlicher Grund (SendingErrors.kt des Forks) fuer Blase, Eigenschaften und Meldung
+                val text = SendeFehler.sms(resultCode, intent.getIntExtra("errorCode", SendeFehler.KEIN_CODE))
+                val schluessel = uri?.lastPathSegment?.let { "s$it" }
+                if (schluessel != null) SmsZusatz.sendefehlerSetzen(app, schluessel, text)
+                if (!ok && uri != null) {
+                    SmsMeldungen.sendenFehlgeschlagen(app, uri, text)
+                    SmsKanal.melden(mapOf("art" to "fehler", "text" to text, "schluessel" to schluessel))
+                }
                 SmsKanal.melden(mapOf("art" to "geaendert"))
             } finally {
                 p.finish()
@@ -221,7 +228,10 @@ class SmsZugestellt : BroadcastReceiver() {
 class MmsGesendet : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val ok = resultCode == Activity.RESULT_OK
+        val text = SendeFehler.mms(resultCode, intent.getIntExtra(SmsManager.EXTRA_MMS_HTTP_STATUS, 0))
+        var schluessel: String? = null
         intent.getStringExtra("content_uri")?.let { u ->
+            schluessel = Uri.parse(u).lastPathSegment?.let { "m$it" }
             try {
                 context.contentResolver.update(Uri.parse(u), ContentValues().apply {
                     put(Mms.MESSAGE_BOX, if (ok) Mms.MESSAGE_BOX_SENT else Mms.MESSAGE_BOX_FAILED)
@@ -230,7 +240,8 @@ class MmsGesendet : BroadcastReceiver() {
             }
         }
         intent.getStringExtra("file_path")?.let { java.io.File(it).delete() }
-        if (!ok) SmsKanal.melden(mapOf("art" to "fehler", "text" to "MMS nicht gesendet"))
+        schluessel?.let { SmsZusatz.sendefehlerSetzen(context.applicationContext, it, text) }
+        if (!ok) SmsKanal.melden(mapOf("art" to "fehler", "text" to (text ?: "MMS nicht gesendet"), "schluessel" to schluessel))
         SmsKanal.melden(mapOf("art" to "geaendert"))
     }
 }

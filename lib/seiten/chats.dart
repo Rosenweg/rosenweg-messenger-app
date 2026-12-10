@@ -114,6 +114,13 @@ class GespraechsListe extends StatefulWidget {
 class _GespraechsListeState extends State<GespraechsListe> {
   final _suche = TextEditingController();
 
+  /// Mehrfachauswahl der SMS-Gespraeche (cab_conversations des Forks).
+  final _smsAuswahl = <int>{};
+
+  void _smsWaehlen(int id) => setState(() {
+        if (!_smsAuswahl.remove(id)) _smsAuswahl.add(id);
+      });
+
   @override
   void dispose() {
     _suche.dispose();
@@ -147,7 +154,14 @@ class _GespraechsListeState extends State<GespraechsListe> {
         l.add((
           id: g.listenId,
           zeit: angeheftet ? oben(sms.zeit(g)) : sms.zeit(g),
-          zeile: (w) => SmsZeile(sms: sms, gespraech: g, gewaehlt: w, onTap: () => widget.waehlen(g.listenId)),
+          zeile: (w) => SmsZeile(
+            sms: sms,
+            gespraech: g,
+            gewaehlt: w,
+            markiert: _smsAuswahl.isEmpty ? null : _smsAuswahl.contains(g.id),
+            onTap: () => _smsAuswahl.isEmpty ? widget.waehlen(g.listenId) : _smsWaehlen(g.id),
+            auswaehlen: () => _smsWaehlen(g.id),
+          ),
         ));
       }
     }
@@ -188,7 +202,17 @@ class _GespraechsListeState extends State<GespraechsListe> {
           final archiv = [for (final g in d.gespraeche) if (d.archiviert(g.id) && !d.speicher.ausgeblendet(g.id)) g];
           final mitArchiv = q.isEmpty && archiv.isNotEmpty;
           final zeilen = l.length + (mitArchiv ? 1 : 0) + (treffer.isEmpty ? 0 : treffer.length + 1);
+          _smsAuswahl.removeWhere((id) => sms?.gespraech(id) == null);
           return Column(children: [
+            if (smsAn && _smsAuswahl.isNotEmpty)
+              SmsListenAuswahlLeiste(
+                sms: sms,
+                auswahl: _smsAuswahl,
+                alle: [for (final g in sms.gespraeche) g.id],
+                fertig: () => setState(_smsAuswahl.clear),
+                geaendert: () => setState(() {}),
+              )
+            else
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 10, 4, 6),
               child: Row(children: [

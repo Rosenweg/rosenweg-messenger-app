@@ -1,18 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package ch.rosenweg4303.messenger.sms
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Bundle
 import android.provider.Settings
 import android.provider.Telephony.Sms
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
 import androidx.core.app.RemoteInput
+import androidx.core.graphics.drawable.IconCompat
 import ch.rosenweg4303.messenger.MainActivity
 import ch.rosenweg4303.messenger.MessengerDienst
 import ch.rosenweg4303.messenger.R
@@ -92,19 +96,59 @@ object SmsMeldungen {
     fun neueNachricht(c: Context, threadId: Long, adresse: String, absender: String, text: String, nachricht: Long, mms: Boolean) {
         // im offenen Gespraech keine Meldung
         if (MessengerDienst.uiSichtbar && SmsKanal.aktiverThread == threadId) return
-        kanaeleAnlegen(c)
-        val nm = NotificationManagerCompat.from(c)
-        val ich = Person.Builder().setName("Du").build()
-        val wer = Person.Builder().setName(absender).setKey(adresse).build()
-        val alt = try {
-            c.getSystemService(NotificationManager::class.java).activeNotifications.firstOrNull { it.id == id(threadId) }?.notification
+        val foto = try {
+            SmsLeser(c).fotoBild(adresse)
         } catch (_: Exception) {
             null
         }
-        val stil = alt?.let { NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(it) }
-            ?: NotificationCompat.MessagingStyle(ich)
+        val wer = Person.Builder().setName(absender).setKey(adresse).apply { foto?.let { setIcon(IconCompat.createWithBitmap(it)) } }.build()
+        val stil = bisher(c, threadId) ?: NotificationCompat.MessagingStyle(ich())
         stil.addMessage(text.ifEmpty { "MMS" }, System.currentTimeMillis(), wer)
+        zeigen(c, threadId, adresse, absender, text, nachricht, mms, stil, foto, still = false)
+    }
 
+    /**
+     * Nach der Direktantwort bleibt die Meldung mit der Antwort stehen (wie
+     * DirectReplyReceiver des Forks: alertOnlyOnce), statt zu verschwinden.
+     * false = keine Meldung mehr da.
+     */
+    fun antwortZeigen(c: Context, threadId: Long, text: String): Boolean {
+        val alt = aktive(c, threadId) ?: return false
+        val stil = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(alt) ?: return false
+        stil.addMessage(text, System.currentTimeMillis(), null as Person?)
+        val x = alt.extras
+        val absender = x.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: ""
+        val adresse = x.getString(EXTRA_ADRESSE) ?: ""
+        val foto = try {
+            SmsLeser(c).fotoBild(adresse)
+        } catch (_: Exception) {
+            null
+        }
+        zeigen(c, threadId, adresse, absender, text, x.getLong(EXTRA_NACHRICHT), x.getBoolean(EXTRA_MMS), stil, foto, still = true)
+        return true
+    }
+
+    private const val EXTRA_ADRESSE = "rosenweg.adresse"
+    private const val EXTRA_NACHRICHT = "rosenweg.nachricht"
+    private const val EXTRA_MMS = "rosenweg.mms"
+
+    private fun ich() = Person.Builder().setName("Du").build()
+
+    private fun aktive(c: Context, threadId: Long): Notification? = try {
+        c.getSystemService(NotificationManager::class.java).activeNotifications.firstOrNull { it.id == id(threadId) }?.notification
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun bisher(c: Context, threadId: Long): NotificationCompat.MessagingStyle? =
+        aktive(c, threadId)?.let { NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(it) }
+
+    private fun zeigen(
+        c: Context, threadId: Long, adresse: String, absender: String, text: String, nachricht: Long, mms: Boolean,
+        stil: NotificationCompat.MessagingStyle, foto: Bitmap?, still: Boolean,
+    ) {
+        kanaeleAnlegen(c)
+        val nm = NotificationManagerCompat.from(c)
         val eingabe = RemoteInput.Builder(ANTWORT).setLabel("Antworten").build()
         val antworten = NotificationCompat.Action.Builder(0, "Antworten", aktion(c, AKTION_ANTWORTEN, threadId, adresse, nachricht, mms, true))
             .addRemoteInput(eingabe)
@@ -121,10 +165,18 @@ object SmsMeldungen {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setContentIntent(oeffnenIntent(c, threadId))
             .setAutoCancel(true)
+            .setOnlyAlertOnce(still)
             .setShortcutId(SmsVerknuepfungen.id(threadId))
+            .addExtras(Bundle().apply {
+                putString(EXTRA_ADRESSE, adresse)
+                putLong(EXTRA_NACHRICHT, nachricht)
+                putBoolean(EXTRA_MMS, mms)
+            })
             .addAction(antworten)
             .addAction(0, "Gelesen", aktion(c, AKTION_GELESEN, threadId, adresse, nachricht, mms, false))
             .addAction(0, "Löschen", aktion(c, AKTION_LOESCHEN, threadId, adresse, nachricht, mms, false))
+        // Kontaktfoto wie getNotificationBitmap des Forks
+        if (foto != null) b.setLargeIcon(foto)
         when (SmsZusatz.sperrbildschirm(c)) {
             2 -> b.setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setPublicVersion(
                 NotificationCompat.Builder(c, kanal)
@@ -145,7 +197,7 @@ object SmsMeldungen {
 
     fun weg(c: Context, threadId: Long) = NotificationManagerCompat.from(c).cancel(id(threadId))
 
-    fun sendenFehlgeschlagen(c: Context, uri: Uri) {
+    fun sendenFehlgeschlagen(c: Context, uri: Uri, grund: String? = null) {
         if (MessengerDienst.uiSichtbar) return
         kanaeleAnlegen(c)
         var adresse = ""
@@ -164,6 +216,7 @@ object SmsMeldungen {
             .setSmallIcon(R.mipmap.ic_launcher_monochrome)
             .setContentTitle("SMS nicht gesendet")
             .setContentText("An $name. Antippen, um es nochmals zu versuchen.")
+            .setStyle(NotificationCompat.BigTextStyle().bigText(listOfNotNull(grund, "An $name. Antippen, um es nochmals zu versuchen.").joinToString("\n")))
             .setContentIntent(oeffnenIntent(c, tid))
             .setAutoCancel(true)
             .build()
