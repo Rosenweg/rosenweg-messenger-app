@@ -1,7 +1,7 @@
 # Einstellungen fuer dmgbuild (https://dmgbuild.readthedocs.io).
 # Aufruf aus bauen.sh:
 #   dmgbuild -s dmg-einstellungen.py -D app=<.app> -D hintergrund=<.tiff> \
-#            -D symbol=<.icns> "Rosenweg Messenger (Vorschau)" <ziel.dmg>
+#            -D symbol=<.icns> "Rosenweg Messenger" <ziel.dmg>
 # dmgbuild schreibt das Finder-Layout (.DS_Store) selbst; kein Finder, kein
 # AppleScript noetig, darum laeuft es auch auf einem CI-Runner ohne Sitzung.
 import os.path

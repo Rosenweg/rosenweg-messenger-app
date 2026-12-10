@@ -1,11 +1,11 @@
 name: rosenweg_messenger_app
-description: "Rosenweg Messenger (Vorschau) – Der Chat der Siedlung Rosenweg: Gruppen, Ankündigungen, Notfall-Kanal und verschlüsselte Direktnachrichten – auch ohne Internet im WLAN."
+description: "Rosenweg Messenger – Der Chat der Siedlung Rosenweg: Gruppen, Ankündigungen, Notfall-Kanal und verschlüsselte Direktnachrichten – auch ohne Internet im WLAN."
 publish_to: 'none'
 
 # version: x.y.z+Baunummer. Ein Merge auf main mit einer NEUEN Version (Tag
 # vx.y.z gibt es noch nicht) baut alle Plattformen und veroeffentlicht sie
 # (GitHub-Release, /apps). Unveraenderte Version = nur CI, kein Release.
-version: 2.1.1+78
+version: 2.1.2+79
 
 environment:
   sdk: ^3.13.4

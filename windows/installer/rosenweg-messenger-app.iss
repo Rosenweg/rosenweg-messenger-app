@@ -1,5 +1,5 @@
 ; SPDX-License-Identifier: GPL-3.0-or-later
-; Inno-Setup-Skript fuer Rosenweg Messenger (Vorschau) (Windows-Installer, .exe), aus der
+; Inno-Setup-Skript fuer Rosenweg Messenger (Windows-Installer, .exe), aus der
 ; App-Vorlage von rosenweg-basis (Muster: rosenweg-salz, rosenweg-vm).
 ;
 ;   iscc /DVersion=1.0.0 /DQuelle=build\windows\x64\runner\Release windows\installer\rosenweg-messenger-app.iss
@@ -12,7 +12,7 @@
 ; Mit Zertifikat: Secrets WINDOWS_ZERTIFIKAT_PFX/-PASSWORT setzen, dann signiert
 ; der Release-Workflow (rosenweg-basis .github/workflows/app.yml) Installer und App.
 ;
-; Ergebnis: build\windows-installer\Rosenweg-Messenger-Vorschau-<Version>-Setup.exe
+; Ergebnis: build\windows-installer\Rosenweg-Messenger-<Version>-Setup.exe
 
 #ifndef Version
   #define Version "0.0.0"
@@ -25,12 +25,12 @@
 ; Feste Kennung je App (neue-app.sh setzt eine neue): Updates ersetzen die
 ; vorhandene Installation. Nie aendern, sonst liegen zwei Installationen nebeneinander.
 AppId={{9DFE5A6B-6D2D-478F-936E-04321A57ECF0}
-AppName=Rosenweg Messenger (Vorschau)
+AppName=Rosenweg Messenger
 AppVersion={#Version}
-AppVerName=Rosenweg Messenger (Vorschau) {#Version}
+AppVerName=Rosenweg Messenger {#Version}
 AppPublisher=Rosenweg
 AppPublisherURL=https://www.rosenweg4303.ch/apps
-DefaultDirName={autopf}\Rosenweg Messenger (Vorschau)
+DefaultDirName={autopf}\Rosenweg Messenger
 DefaultGroupName=Rosenweg
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
@@ -38,7 +38,7 @@ PrivilegesRequiredOverridesAllowed=dialog
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=..\..\build\windows-installer
-OutputBaseFilename=Rosenweg-Messenger-Vorschau-{#Version}-Setup
+OutputBaseFilename=Rosenweg-Messenger-{#Version}-Setup
 SetupIconFile=..\runner\resources\app_icon.ico
 UninstallDisplayIcon={app}\rosenweg_messenger_app.exe
 LicenseFile=..\..\LICENSE
@@ -56,8 +56,8 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Source: "{#Quelle}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\Rosenweg Messenger (Vorschau)"; Filename: "{app}\rosenweg_messenger_app.exe"
-Name: "{autodesktop}\Rosenweg Messenger (Vorschau)"; Filename: "{app}\rosenweg_messenger_app.exe"; Tasks: desktopicon
+Name: "{autoprograms}\Rosenweg Messenger"; Filename: "{app}\rosenweg_messenger_app.exe"
+Name: "{autodesktop}\Rosenweg Messenger"; Filename: "{app}\rosenweg_messenger_app.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\rosenweg_messenger_app.exe"; Description: "{cm:LaunchProgram,Rosenweg Messenger (Vorschau)}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\rosenweg_messenger_app.exe"; Description: "{cm:LaunchProgram,Rosenweg Messenger}"; Flags: nowait postinstall skipifsilent

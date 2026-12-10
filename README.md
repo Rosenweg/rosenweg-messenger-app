@@ -1,5 +1,5 @@
 <p align="center"><img src="assets/logo/rosenweg-messenger-app-512.png" width="96" alt="Logo"></p>
-<h1 align="center">Rosenweg Messenger (Vorschau)</h1>
+<h1 align="center">Rosenweg Messenger</h1>
 <p align="center">Der Chat der Siedlung Rosenweg: Gruppen, Ankündigungen, Notfall-Kanal und verschlüsselte Direktnachrichten – auch ohne Internet im WLAN.</p>
 <p align="center"><a href="docs/anleitung.md">Anleitung</a> · <a href="https://www.rosenweg4303.ch/apps">Herunterladen</a></p>
 
@@ -14,8 +14,8 @@ eigen macht.
 |---|---|---|
 | Linux (Debian 13, Stationen und eigene Rechner) | `rosenweg-messenger-app_<version>_amd64.deb` | Stationen bekommen das Paket vom PXE-Server (os-stationen), dort ist der Updater aus |
 | Android 8 und neuer | `rosenweg-messenger-app-<version>.apk` (Rosenweg-Schlüssel) | auf geteilten Telefonen meldet Rosenweg Gerät an und ab |
-| Windows 10/11 | `Rosenweg-Messenger-Vorschau-<version>-Setup.exe` | unsigniert, solange kein Code-Signing-Zertifikat da ist (SmartScreen fragt einmal) |
-| macOS 11 und neuer | `Rosenweg-Messenger-Vorschau-<version>.dmg` | ohne Apple Developer ID ad hoc signiert (Gatekeeper fragt beim ersten Start) |
+| Windows 10/11 | `Rosenweg-Messenger-<version>-Setup.exe` | unsigniert, solange kein Code-Signing-Zertifikat da ist (SmartScreen fragt einmal) |
+| macOS 11 und neuer | `Rosenweg-Messenger-<version>.dmg` | ohne Apple Developer ID ad hoc signiert (Gatekeeper fragt beim ersten Start) |
 | iOS/iPadOS | – | baut in CI ohne Signatur, verteilt wird erst mit dem Apple Developer Program |
 
 Herunterladen: [www.rosenweg4303.ch/apps](https://www.rosenweg4303.ch/apps).

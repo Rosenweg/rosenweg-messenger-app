@@ -1,4 +1,4 @@
 #!/bin/sh
-# Startet Rosenweg Messenger (Vorschau) aus /opt/rosenweg-messenger-app (Flutter-Buendel sucht data/
+# Startet Rosenweg Messenger aus /opt/rosenweg-messenger-app (Flutter-Buendel sucht data/
 # und lib/ neben der echten Programmdatei; wie rosenweg-profil, rosenweg-vm).
 exec /opt/rosenweg-messenger-app/rosenweg_messenger_app "$@"

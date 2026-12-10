@@ -8,8 +8,8 @@
 #   macos/installer/bauen.sh [--ohne-flutter] [--ohne-dmg]
 #
 # Ergebnis in build/macos-installer/:
-#   Rosenweg Messenger (Vorschau).app              signiert (Developer ID oder ad hoc)
-#   Rosenweg-Messenger-Vorschau-<version>.dmg    Installer (Hintergrund, Programme-Verknuepfung)
+#   Rosenweg Messenger.app              signiert (Developer ID oder ad hoc)
+#   Rosenweg-Messenger-<version>.dmg    Installer (Hintergrund, Programme-Verknuepfung)
 #
 # Umgebung (alles optional, wie rosenweg-vm):
 #   RW_SIGNIER_ID     codesign-Identitaet; leer = erste "Developer ID
@@ -24,8 +24,8 @@ set -euo pipefail
 WURZEL="$(cd "$(dirname "$0")/../.." && pwd)"
 HIER="$WURZEL/macos/installer"
 AUS="$WURZEL/build/macos-installer"
-NAME="Rosenweg Messenger (Vorschau)"
-DATEINAME="Rosenweg-Messenger-Vorschau"
+NAME="Rosenweg Messenger"
+DATEINAME="Rosenweg-Messenger"
 
 FLUTTER=1 DMG=1
 for a in "$@"; do

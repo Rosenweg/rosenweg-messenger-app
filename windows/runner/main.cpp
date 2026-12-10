@@ -11,7 +11,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   // (evtl. im Infobereich versteckte) Fenster nach vorn und endet.
   HANDLE einzig = ::CreateMutexW(nullptr, TRUE, L"Local\\ch.rosenweg4303.messenger");
   if (einzig != nullptr && ::GetLastError() == ERROR_ALREADY_EXISTS) {
-    HWND vorhanden = ::FindWindowW(L"FLUTTER_RUNNER_WIN32_WINDOW", L"Rosenweg Messenger (Vorschau)");
+    HWND vorhanden = ::FindWindowW(L"FLUTTER_RUNNER_WIN32_WINDOW", L"Rosenweg Messenger");
     if (vorhanden != nullptr) {
       ::ShowWindow(vorhanden, ::IsIconic(vorhanden) ? SW_RESTORE : SW_SHOW);
       ::SetForegroundWindow(vorhanden);
@@ -40,7 +40,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   FlutterWindow window(project);
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(900, 760);
-  if (!window.Create(L"Rosenweg Messenger (Vorschau)", origin, size)) {
+  if (!window.Create(L"Rosenweg Messenger", origin, size)) {
     return EXIT_FAILURE;
   }
   window.SetQuitOnClose(true);
