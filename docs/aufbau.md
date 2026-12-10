@@ -299,6 +299,35 @@ wie `openGroupInfo`/`openContactInfo` der PWA:
   online und dem Hinweis Ende-zu-Ende verschlüsselt.
 - Die Attrappe bildet die Endpunkte samt Rechten nach (`AttrappeServer.mitgliedschaft`).
 
+## Bilder und geteilte Medien
+
+Issue #15, Punkte «Bilder» und «Geteilte Medien» (Entscheid Stefan 10.12.2026).
+
+- **Ein Baustein für alle Bilder:** `lib/seiten/bilder.dart` (über `chats.dart`
+  weitergereicht). `PersonenBild` zeigt das Bild aus dem Verzeichnis (data:-URL
+  oder http), sonst Initialen; lässt sich ein Bild nicht laden, ebenfalls
+  Initialen (wie `onerror` der PWA). `GespraechsBild`: DM = Bild der Person;
+  Gruppe/Kanal = eigenes Bild (`metadata.avatar`) vor Standard. Standard ist bei
+  Gruppen das Logo aus `assets/gruppen/` (aus `pwa/icons/groups/`):
+  `technik`, `ausschuss`, `stweg3`, `stweg6` nach Chat-ID, alle anderen
+  `rosenweg` (`groupLogoSrc` der PWA, `RosenwegAvatare.kt`). Notfall rot,
+  Ankündigungen Megafon wie bisher (PWA: 🚨/📢).
+- Verwendet in Chatliste, Kopf eines Chats, Personenwahl (neuer Chat, Mitglieder
+  hinzufügen), Gruppen-Info, Kontakt. Absender in Gruppen-Chats zeigen wie in
+  der PWA nur den Namen, kein Bild.
+- **Eigenes Profil:** Bild oben links in der Chatliste (`meAva` der PWA, Name als
+  Hinweis) und Abschnitt «Mein Profil» in den Einstellungen. Quelle ist der
+  eigene Eintrag in `/api/directory`, Name sonst aus dem Token; `rosenweg_basis`
+  bleibt unverändert.
+- **Medien und Dateien** (`lib/seiten/geteilte_medien.dart`, `renderSharedMedia`
+  der PWA, `zeigeMedien` der Kotlin-App): Abschnitt in Gruppen-Info und Kontakt
+  (Zahl, neueste Bilder) und eigene Seite mit Raster der Bilder und Liste der
+  Dateien, neueste zuerst, je `mediaId` einmal. Quelle sind die Nachrichten auf
+  dem Gerät (DMs mit Schlüssel, nur lokal); «Ältere Nachrichten durchsuchen»
+  lädt weitere Seiten wie im Chat. Tipp: Bild gross, Datei öffnen (`medien.dart`).
+- Attrappe: Gruppe «Technik» mit zwei Bildern und einem PDF, Profilbilder als
+  gezeichnete Umrisse (`lib/messenger/attrappe_bilder.dart`, keine echten Personen).
+
 ## Lokale Ablage
 
 JSON-Dateien je Gespräch (höchstens 2000 Nachrichten), atomar geschrieben,

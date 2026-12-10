@@ -7,10 +7,15 @@ import 'package:rosenweg_basis/rosenweg_basis.dart';
 import '../messenger/dienst.dart';
 import '../messenger/protokoll.dart';
 import '../sms/sms_dienst.dart';
+import 'bilder.dart';
 import 'gespraech.dart';
 import 'neuer_chat.dart';
 import 'sms_gespraech.dart';
 import 'sms_verwaltung.dart';
+
+// Bilder (Personen, Gruppen) liegen in bilder.dart; hier weitergereicht,
+// damit die Seiten wie bisher nur chats.dart einbinden.
+export 'bilder.dart';
 
 /// Kennung eines SMS-Gespraechs in der gemeinsamen Liste (`sms:<thread>`).
 int? smsThread(String id) => id.startsWith('sms:') ? int.tryParse(id.substring(4)) : null;
@@ -168,6 +173,11 @@ class _GespraechsListeState extends State<GespraechsListe> {
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 10, 4, 6),
               child: Row(children: [
+                // eigenes Bild wie meAva der PWA (Name beim Darueberfahren)
+                Padding(
+                  padding: const EdgeInsets.only(right: 10),
+                  child: Tooltip(message: eigenerName(d), child: EigenesBild(key: const Key('eigenes-bild'), dienst: d)),
+                ),
                 Expanded(
                   child: TextField(
                     controller: _suche,
@@ -265,87 +275,6 @@ class GespraechsZeile extends StatelessWidget {
       onTap: onTap,
     );
   }
-}
-
-/// Rundes Bild: Notfall rot, Kanal Megafon, Gruppe, DM mit Initialen.
-class GespraechsBild extends StatelessWidget {
-  const GespraechsBild({super.key, required this.dienst, required this.gespraech, this.radius = 22});
-  final MessengerDienst dienst;
-  final Gespraech gespraech;
-  final double radius;
-
-  @override
-  Widget build(BuildContext context) {
-    final g = gespraech;
-    final f = Theme.of(context).colorScheme;
-    // eigenes Gruppenbild (metadata.avatar) bzw. Bild der Person einer DM
-    final bild = datenBild(g.istDm ? dienst.speicher.personen[g.partner(dienst.eigeneId ?? '')]?.avatar : g.metadata['avatar']);
-    if (bild != null) return CircleAvatar(radius: radius, backgroundImage: bild);
-    if (g.istNotfallKanal) {
-      return CircleAvatar(radius: radius, backgroundColor: const Color(0xFFB91C1C), child: const Icon(Icons.warning_amber_rounded, color: Colors.white));
-    }
-    if (g.istKanal) {
-      return CircleAvatar(radius: radius, backgroundColor: f.tertiaryContainer, child: Icon(Icons.campaign_outlined, color: f.onTertiaryContainer));
-    }
-    if (g.istGruppe) {
-      return CircleAvatar(radius: radius, backgroundColor: f.secondaryContainer, child: Icon(Icons.groups_outlined, color: f.onSecondaryContainer));
-    }
-    final name = dienst.titel(g);
-    return CircleAvatar(radius: radius, backgroundColor: farbeFuer(name), child: Text(initialen(name), style: const TextStyle(color: Colors.white)));
-  }
-}
-
-/// Bild aus einer data:-URL (Gruppenbild, Personenbild); null = keins oder unlesbar.
-/// Gemerkt je URL, damit das Bild beim Neuzeichnen nicht neu dekodiert wird.
-ImageProvider? datenBild(Object? dataUrl) {
-  if (dataUrl is! String || !dataUrl.startsWith('data:image/')) return null;
-  final schon = _datenBilder.remove(dataUrl);
-  if (schon != null) return _datenBilder[dataUrl] = schon;
-  MemoryImage? neu;
-  try {
-    final b = UriData.parse(dataUrl).contentAsBytes();
-    if (b.isNotEmpty) neu = MemoryImage(b);
-  } catch (_) {}
-  if (neu == null) return null;
-  if (_datenBilder.length >= 64) _datenBilder.remove(_datenBilder.keys.first);
-  return _datenBilder[dataUrl] = neu;
-}
-
-final _datenBilder = <String, MemoryImage>{};
-
-/// Rundes Bild einer Person: eigenes Bild aus dem Verzeichnis, sonst Initialen.
-class PersonenBild extends StatelessWidget {
-  const PersonenBild({super.key, required this.name, this.avatar, this.radius = 20});
-  final String name;
-  final String? avatar;
-  final double radius;
-
-  @override
-  Widget build(BuildContext context) {
-    final bild = datenBild(avatar);
-    if (bild != null) return CircleAvatar(radius: radius, backgroundImage: bild);
-    return CircleAvatar(
-      radius: radius,
-      backgroundColor: farbeFuer(name),
-      foregroundColor: Colors.white,
-      child: Text(initialen(name), style: TextStyle(fontSize: radius * 0.8)),
-    );
-  }
-}
-
-String initialen(String name) {
-  final t = name.trim().split(RegExp(r'\s+')).where((s) => s.isNotEmpty).toList();
-  if (t.isEmpty) return '?';
-  return (t.first[0] + (t.length > 1 ? t.last[0] : '')).toUpperCase();
-}
-
-/// Gleichbleibende Farbe je Name (wie hueFromString der PWA).
-Color farbeFuer(String s) {
-  var h = 0;
-  for (final c in s.codeUnits) {
-    h = (h * 31 + c) & 0x7fffffff;
-  }
-  return HSLColor.fromAHSL(1, (h % 360).toDouble(), 0.45, 0.45).toColor();
 }
 
 /// "14:05", "gestern", "Mo", "3.12."

@@ -18,6 +18,9 @@ String groesseKurz(Object? n) {
   return '${(b / 1024 / 1024).toStringAsFixed(1)} MB';
 }
 
+/// Bild oder Datei? (`mtype` bzw. MIME-Typ)
+bool istBildMedien(Map<String, dynamic> m) => m['mtype'] == 'image' || '${m['mime']}'.startsWith('image/');
+
 DateiDaten _datei(Map<String, dynamic> m, Uint8List bytes) =>
     DateiDaten(name: '${m['filename'] ?? 'datei'}', bytes: bytes, typ: m['mime'] as String?);
 
@@ -28,7 +31,7 @@ class MedienAnzeige extends StatelessWidget {
   final Map<String, dynamic> medien;
   final Color farbe;
 
-  bool get istBild => medien['mtype'] == 'image' || '${medien['mime']}'.startsWith('image/');
+  bool get istBild => istBildMedien(medien);
 
   @override
   Widget build(BuildContext context) {
@@ -86,24 +89,32 @@ class MedienAnzeige extends StatelessWidget {
     );
   }
 
-  Future<DateiDaten?> _laden(BuildContext context) async {
-    try {
-      return _datei(medien, await dienst.medienLaden(medien));
-    } catch (e) {
-      if (context.mounted) zeigeMeldung(context, 'Datei nicht ladbar: $e', fehler: true);
-      return null;
-    }
-  }
+  Future<void> _oeffnen(BuildContext context) => medienOeffnen(context, dienst, medien);
 
-  Future<void> _oeffnen(BuildContext context) async {
-    final d = await _laden(context);
-    if (d != null && context.mounted) await dateiOeffnen(context, d);
-  }
+  Future<void> _speichern(BuildContext context) => medienSpeichern(context, dienst, medien);
+}
 
-  Future<void> _speichern(BuildContext context) async {
-    final d = await _laden(context);
-    if (d != null && context.mounted) await dateiSpeichern(context, d);
+Future<DateiDaten?> _laden(BuildContext context, MessengerDienst dienst, Map<String, dynamic> medien) async {
+  try {
+    return _datei(medien, await dienst.medienLaden(medien));
+  } catch (e) {
+    if (context.mounted) zeigeMeldung(context, 'Datei nicht ladbar: $e', fehler: true);
+    return null;
   }
+}
+
+/// Anhang oeffnen: Bild gross, sonst die Datei mit dem System oeffnen.
+Future<void> medienOeffnen(BuildContext context, MessengerDienst dienst, Map<String, dynamic> medien) async {
+  final d = await _laden(context, dienst, medien);
+  if (d == null || !context.mounted) return;
+  if (istBildMedien(medien)) return bildGross(context, medien, d.bytes);
+  await dateiOeffnen(context, d);
+}
+
+/// Anhang speichern.
+Future<void> medienSpeichern(BuildContext context, MessengerDienst dienst, Map<String, dynamic> medien) async {
+  final d = await _laden(context, dienst, medien);
+  if (d != null && context.mounted) await dateiSpeichern(context, d);
 }
 
 /// Bild gross mit Zoom, Speichern und Teilen.

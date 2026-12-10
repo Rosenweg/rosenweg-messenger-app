@@ -66,3 +66,5 @@ flutter:
   assets:
     - assets/logo/rosenweg-messenger-app-512.png
     - assets/logo/rosenweg-messenger-app-klein.png
+    # Standardlogos der Gruppen (wie pwa/icons/groups/ der PWA)
+    - assets/gruppen/

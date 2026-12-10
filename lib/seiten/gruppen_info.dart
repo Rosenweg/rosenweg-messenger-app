@@ -4,6 +4,7 @@
 /// Chats. Gruppen: Bild, Titel, Mitglieder mit Rollen; Admins fuegen hinzu,
 /// entfernen, vergeben Rollen, benennen um und setzen das Gruppenbild.
 /// Kanaele nur lesend. Direktnachrichten: Kontakt mit Rosenweg-Nr. und Status.
+/// Beide zeigen die geteilten Medien und Dateien (geteilte_medien.dart).
 library;
 
 import 'dart:async';
@@ -16,6 +17,7 @@ import '../messenger/dienst.dart';
 import '../messenger/protokoll.dart';
 import '../messenger/store_api.dart';
 import 'chats.dart';
+import 'geteilte_medien.dart';
 
 /// Oeffnet zu [convId] die Gruppen-Info bzw. bei einer DM den Kontakt.
 Future<void> gespraechsInfo(BuildContext context, MessengerDienst d, String convId) {
@@ -215,6 +217,8 @@ class _GruppenInfoSeiteState extends State<GruppenInfoSeite> {
                             for (final m in sortiert) _zeile(g, m, ich: m.userId == ich, verwalten: admin && m.userId != ich),
                           ]),
           ),
+          const SizedBox(height: 12),
+          MedienAbschnitt(dienst: d, convId: g.id),
         ]),
       ),
     );
@@ -406,6 +410,8 @@ class KontaktSeite extends StatelessWidget {
                   const SizedBox(height: 20),
                   const Hinweis('🔒 Ende-zu-Ende verschlüsselt. Nachrichten und Dateien in diesem Chat können nur ihr beide lesen, '
                       'auch der Rosenweg-Server nicht.'),
+                  const SizedBox(height: 12),
+                  MedienAbschnitt(dienst: dienst, convId: convId),
                 ]),
               ),
             );
