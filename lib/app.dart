@@ -9,7 +9,7 @@ import 'package:rosenweg_basis/rosenweg_basis.dart';
 /// bei rosenweg-apps eintragen) = Paket im App-Katalog (/apps, Updater).
 const appAngaben = RosenwegApp(
   kennung: 'ch.rosenweg4303.messenger',
-  name: 'Rosenweg Messenger (Vorschau)',
+  name: 'Rosenweg Messenger',
   ordner: 'rosenweg-messenger-app',
   beschreibung: 'Der Chat der Siedlung Rosenweg: Gruppen, Ankündigungen, Notfall-Kanal und verschlüsselte Direktnachrichten – auch ohne Internet im WLAN.',
   quelle: 'https://github.com/Rosenweg/rosenweg-messenger-app',

@@ -27,7 +27,7 @@
   <g transform="translate(637.0 647.0) scale(0.6750)" fill="#D62828"><path fill-rule="evenodd" d="M84 40 H316 A64 64 0 0 1 380 104 V240 A64 64 0 0 1 316 304 H84 A64 64 0 0 1 20 240 V104 A64 64 0 0 1 84 40 Z M84 172 A32 32 0 1 1 148 172 A32 32 0 1 1 84 172 Z M168 172 A32 32 0 1 1 232 172 A32 32 0 1 1 168 172 Z M252 172 A32 32 0 1 1 316 172 A32 32 0 1 1 252 172 Z"/>
   <path d="M92 280 L64 374 A10 10 0 0 0 80 384 L196 290 Z"/></g>
   </svg>
-  <text x="100" y="50" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="21" font-weight="700" fill="#3E0B0B">Rosenweg Messenger (Vorschau)</text>
+  <text x="100" y="50" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="21" font-weight="700" fill="#3E0B0B">Rosenweg Messenger</text>
   <text x="100" y="72" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="13" fill="#7A4A45">Installation für macOS</text>
   <line x1="32" y1="98" x2="608" y2="98" stroke="#D32F2F" stroke-opacity="0.25" stroke-width="1"/>
   <!-- Pfeil von der App zu Programme -->

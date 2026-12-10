@@ -37,7 +37,7 @@
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
     <application
-        android:label="Rosenweg Messenger (Vorschau)"
+        android:label="Rosenweg Messenger"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity

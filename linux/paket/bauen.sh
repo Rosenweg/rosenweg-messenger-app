@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # ============================================================================
-# linux/paket/bauen.sh — Rosenweg Messenger (Vorschau) als Debian-Paket
+# linux/paket/bauen.sh — Rosenweg Messenger als Debian-Paket
 # ============================================================================
 # Fuer die Stationen von Rosenweg OS (Debian 13, amd64), verteilt vom
 # PXE-Server (os-stationen pakete/rosenweg-messenger-app/, Vorlage dafuer:
@@ -122,7 +122,7 @@ DOC="$BAUM/usr/share/doc/$PAKET"
 install -d -m 0755 "$DOC"
 {
     echo "Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/"
-    echo "Upstream-Name: Rosenweg Messenger (Vorschau)"
+    echo "Upstream-Name: Rosenweg Messenger"
     echo "Source: https://github.com/Rosenweg/rosenweg-messenger-app"
     echo
     echo "Files: *"
@@ -195,7 +195,7 @@ Recommends: $RECOMMENDS
 Section: utils
 Priority: optional
 Homepage: https://github.com/Rosenweg/rosenweg-messenger-app
-Description: Rosenweg Messenger (Vorschau)
+Description: Rosenweg Messenger
  Der Chat der Siedlung Rosenweg: Gruppen, Ankündigungen, Notfall-Kanal und verschlüsselte Direktnachrichten – auch ohne Internet im WLAN.
  Mit dem Rosenweg-Konto anmelden (an den Stationen still mit der
  Domänenanmeldung). Auf den Stationen aktualisiert os-stationen das Paket,

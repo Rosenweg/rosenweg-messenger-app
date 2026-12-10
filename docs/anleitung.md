@@ -1,4 +1,4 @@
-# Rosenweg Messenger (Vorschau) – Anleitung
+# Rosenweg Messenger – Anleitung
 
 Der Chat der Siedlung Rosenweg: Gruppen, Ankündigungen, Notfall-Kanal und verschlüsselte Direktnachrichten – auch ohne Internet im WLAN.
 

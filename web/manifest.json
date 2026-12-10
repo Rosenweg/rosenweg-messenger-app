@@ -1,12 +1,12 @@
 {
-    "name": "Rosenweg Messenger (Vorschau)",
-    "short_name": "Rosenweg Messenger (Vorschau)",
+    "name": "Rosenweg Messenger",
+    "short_name": "Rosenweg Messenger",
     "start_url": ".",
     "scope": ".",
     "display": "standalone",
     "background_color": "#FFFFFF",
     "theme_color": "#D62828",
-    "description": "Rosenweg Messenger (Vorschau)",
+    "description": "Rosenweg Messenger",
     "orientation": "any",
     "prefer_related_applications": false,
     "icons": [

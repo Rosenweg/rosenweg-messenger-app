@@ -66,7 +66,7 @@ jobs:
     with:
       app: rosenweg-messenger-app
       paket: ch.rosenweg4303.messages
-      titel: Rosenweg Messenger (Vorschau)
+      titel: Rosenweg Messenger
       # Zusaetzlich als Web-Version unter rosenweg4303.ch/app/<Kurzname>/ (web/,
       # Anmeldung der Website; rosenweg-basis docs/web.md). Kurzname = app ohne
       # "rosenweg-", sonst web_name: setzen.
