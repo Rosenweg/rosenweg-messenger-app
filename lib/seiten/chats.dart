@@ -7,10 +7,17 @@ import 'package:rosenweg_basis/rosenweg_basis.dart';
 import '../messenger/dienst.dart';
 import '../messenger/protokoll.dart';
 import '../sms/sms_dienst.dart';
+import 'bilder.dart';
+import 'chat_verwaltung.dart';
+import 'darstellung.dart';
 import 'gespraech.dart';
 import 'neuer_chat.dart';
 import 'sms_gespraech.dart';
 import 'sms_verwaltung.dart';
+
+// Bilder (Personen, Gruppen) liegen in bilder.dart; hier weitergereicht,
+// damit die Seiten wie bisher nur chats.dart einbinden.
+export 'bilder.dart';
 
 /// Kennung eines SMS-Gespraechs in der gemeinsamen Liste (`sms:<thread>`).
 int? smsThread(String id) => id.startsWith('sms:') ? int.tryParse(id.substring(4)) : null;
@@ -70,7 +77,11 @@ class _ChatsSeiteState extends State<ChatsSeite> {
       unawaited(smsGespraechSeite(context, widget.sms!, smsThread(id)!));
     } else {
       unawaited(nav.push(MaterialPageRoute<void>(
-        builder: (c) => Scaffold(appBar: AppBar(title: Text(_titel(id))), body: GespraechsAnsicht(dienst: dienst, convId: id)),
+        builder: (c) => Scaffold(
+          // Titel folgt dem Dienst (Gruppe umbenannt)
+          appBar: AppBar(title: ListenableBuilder(listenable: dienst, builder: (_, _) => Text(_titel(id)))),
+          body: GespraechsAnsicht(dienst: dienst, convId: id),
+        ),
       )));
     }
   }
@@ -104,23 +115,36 @@ class GespraechsListe extends StatefulWidget {
 class _GespraechsListeState extends State<GespraechsListe> {
   final _suche = TextEditingController();
 
+  /// Mehrfachauswahl der SMS-Gespraeche (cab_conversations des Forks).
+  final _smsAuswahl = <int>{};
+
+  void _smsWaehlen(int id) => setState(() {
+        if (!_smsAuswahl.remove(id)) _smsAuswahl.add(id);
+      });
+
   @override
   void dispose() {
     _suche.dispose();
     super.dispose();
   }
 
-  /// Rosenweg-Chats und SMS in einer Liste, neueste oben; angeheftete SMS zuerst.
+  /// Rosenweg-Chats und SMS in einer Liste, neueste oben; angeheftete zuerst.
+  /// Archivierte und lokal geloeschte Rosenweg-Chats fehlen (Suche: archivierte
+  /// erscheinen, damit man sie findet).
   List<({String id, DateTime zeit, Widget Function(bool gewaehlt) zeile})> _eintraege(String q) {
     final d = widget.dienst;
     final sms = widget.sms;
     final l = <({String id, DateTime zeit, Widget Function(bool gewaehlt) zeile})>[];
-    final rw = d.gespraeche.where((g) => q.isEmpty || d.titel(g).toLowerCase().contains(q)).toList();
-    for (var i = 0; i < rw.length; i++) {
-      final g = rw[i];
+    // angeheftete ganz oben (wie im Fork)
+    DateTime oben(DateTime z) => DateTime(9999).add(Duration(milliseconds: z.millisecondsSinceEpoch ~/ 1000));
+    for (final g in d.gespraeche) {
+      if (d.speicher.ausgeblendet(g.id)) continue;
+      if (q.isEmpty ? d.archiviert(g.id) : !d.titel(g).toLowerCase().contains(q)) continue;
+      final lz = d.speicher.letzte(g.id)?.zeit;
+      final zeit = lz != null && lz.isAfter(g.aktualisiert) ? lz : g.aktualisiert;
       l.add((
         id: g.id,
-        zeit: d.speicher.letzte(g.id)?.zeit ?? DateTime.fromMillisecondsSinceEpoch(0),
+        zeit: d.angeheftet(g.id) ? oben(zeit) : zeit,
         zeile: (w) => GespraechsZeile(dienst: d, gespraech: g, gewaehlt: w, onTap: () => widget.waehlen(g.id)),
       ));
     }
@@ -130,14 +154,28 @@ class _GespraechsListeState extends State<GespraechsListe> {
         final angeheftet = sms.angeheftet.contains(g.id);
         l.add((
           id: g.listenId,
-          // angeheftete ganz oben (wie im Fork)
-          zeit: angeheftet ? DateTime(9999).add(Duration(milliseconds: sms.zeit(g).millisecondsSinceEpoch ~/ 1000)) : sms.zeit(g),
-          zeile: (w) => SmsZeile(sms: sms, gespraech: g, gewaehlt: w, onTap: () => widget.waehlen(g.listenId)),
+          zeit: angeheftet ? oben(sms.zeit(g)) : sms.zeit(g),
+          zeile: (w) => SmsZeile(
+            sms: sms,
+            gespraech: g,
+            gewaehlt: w,
+            markiert: _smsAuswahl.isEmpty ? null : _smsAuswahl.contains(g.id),
+            onTap: () => _smsAuswahl.isEmpty ? widget.waehlen(g.listenId) : _smsWaehlen(g.id),
+            auswaehlen: () => _smsWaehlen(g.id),
+          ),
         ));
       }
-      l.sort((a, b) => b.zeit.compareTo(a.zeit));
     }
+    l.sort((a, b) => b.zeit.compareTo(a.zeit));
     return l;
+  }
+
+  void _archivOeffnen() => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ArchivSeite(dienst: widget.dienst, waehlen: widget.waehlen)));
+
+  /// Treffer der Volltextsuche oeffnen: Chat waehlen, die Ansicht springt hin.
+  void _trefferOeffnen(Nachricht n) {
+    widget.dienst.springen(n.convId, n.clientMsgId);
+    widget.waehlen(n.convId);
   }
 
   Future<void> _neu(String w) async {
@@ -160,16 +198,36 @@ class _GespraechsListeState extends State<GespraechsListe> {
           final q = _suche.text.trim().toLowerCase();
           final leer = d.gespraeche.isEmpty && !(smsAn && sms.gespraeche.isNotEmpty);
           final l = _eintraege(q);
+          // Volltextsuche ueber die Nachrichten (ab 2 Zeichen)
+          final treffer = q.length >= 2 ? d.suchen(q) : const <Nachricht>[];
+          final archiv = [for (final g in d.gespraeche) if (d.archiviert(g.id) && !d.speicher.ausgeblendet(g.id)) g];
+          final mitArchiv = q.isEmpty && archiv.isNotEmpty;
+          final zeilen = l.length + (mitArchiv ? 1 : 0) + (treffer.isEmpty ? 0 : treffer.length + 1);
+          _smsAuswahl.removeWhere((id) => sms?.gespraech(id) == null);
           return Column(children: [
+            if (smsAn && _smsAuswahl.isNotEmpty)
+              SmsListenAuswahlLeiste(
+                sms: sms,
+                auswahl: _smsAuswahl,
+                alle: [for (final g in sms.gespraeche) g.id],
+                fertig: () => setState(_smsAuswahl.clear),
+                geaendert: () => setState(() {}),
+              )
+            else
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 10, 4, 6),
               child: Row(children: [
+                // eigenes Bild wie meAva der PWA (Name beim Darueberfahren)
+                Padding(
+                  padding: const EdgeInsets.only(right: 10),
+                  child: Tooltip(message: eigenerName(d), child: EigenesBild(key: const Key('eigenes-bild'), dienst: d)),
+                ),
                 Expanded(
                   child: TextField(
                     controller: _suche,
                     decoration: const InputDecoration(
                       prefixIcon: Icon(Icons.search),
-                      hintText: 'Chat suchen',
+                      hintText: 'Chats und Nachrichten suchen',
                       isDense: true,
                       border: OutlineInputBorder(),
                     ),
@@ -200,11 +258,32 @@ class _GespraechsListeState extends State<GespraechsListe> {
                   ? (d.stand == DienstStand.verbinde || d.stand == DienstStand.start
                       ? const LadeAnzeige(text: 'Chats werden geladen …')
                       : const Center(child: Padding(padding: EdgeInsets.all(24), child: Text('Noch keine Chats.'))))
-                  : l.isEmpty
-                      ? const Center(child: Text('Kein Chat gefunden.'))
+                  : zeilen == 0
+                      ? Center(child: Text(q.isEmpty ? 'Alle Chats sind archiviert.' : 'Nichts gefunden.'))
                       : ListView.builder(
-                          itemCount: l.length,
-                          itemBuilder: (context, i) => l[i].zeile(l[i].id == widget.gewaehlt),
+                          itemCount: zeilen,
+                          itemBuilder: (context, i) {
+                            if (mitArchiv) {
+                              if (i == 0) {
+                                return ArchivZeile(
+                                  anzahl: archiv.length,
+                                  ungelesen: archiv.where(d.ungelesen).length,
+                                  onTap: _archivOeffnen,
+                                );
+                              }
+                              i--;
+                            }
+                            if (i < l.length) return l[i].zeile(l[i].id == widget.gewaehlt);
+                            i -= l.length;
+                            if (i == 0) {
+                              return Padding(
+                                padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                                child: Text('Nachrichten (${treffer.length})', style: Theme.of(context).textTheme.titleSmall),
+                              );
+                            }
+                            final n = treffer[i - 1];
+                            return NachrichtenTreffer(dienst: d, nachricht: n, suche: q, onTap: () => _trefferOeffnen(n));
+                          },
                         ),
             ),
           ]);
@@ -230,9 +309,18 @@ class GespraechsZeile extends StatelessWidget {
       final wer = letzte.senderId == dienst.eigeneId ? 'Du' : dienst.name(letzte.senderId).split(' ').first;
       unter = g.istDm ? letzte.vorschau : '$wer: ${letzte.vorschau}';
     }
+    // angefangener Text (wie die SMS-Zeile und Fossify)
+    final entwurf = dienst.entwurf(g.id);
+    if (entwurf != null) unter = 'Entwurf: ${entwurf.replaceAll('\n', ' ')}';
+    final ungelesen = dienst.ungelesen(g);
+    final angeheftet = dienst.angeheftet(g.id);
+    void menue() => rosenwegChatMenue(context, dienst, g);
     final partner = g.istDm ? g.partner(dienst.eigeneId ?? '') : null;
     final online = partner != null && (dienst.presence[partner]?.online ?? false);
-    return ListTile(
+    return GestureDetector(
+      onSecondaryTap: menue,
+      child: ListTile(
+      key: ValueKey('chat-${g.id}'),
       selected: gewaehlt,
       selectedTileColor: f.secondaryContainer.withValues(alpha: 0.5),
       leading: Stack(children: [
@@ -248,59 +336,35 @@ class GespraechsZeile extends StatelessWidget {
             ),
           ),
       ]),
-      title: Text(dienst.titel(g), maxLines: 1, overflow: TextOverflow.ellipsis,
-          style: TextStyle(fontWeight: g.ungelesen > 0 ? FontWeight.w700 : FontWeight.w500)),
-      subtitle: Text(unter, maxLines: 1, overflow: TextOverflow.ellipsis),
+      title: Row(children: [
+        Expanded(
+          child: Text(dienst.titel(g), maxLines: 1, overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontWeight: ungelesen ? FontWeight.w700 : FontWeight.w500)),
+        ),
+        if (angeheftet) Icon(Icons.push_pin, size: 14, color: f.onSurfaceVariant, semanticLabel: 'Angeheftet'),
+      ]),
+      subtitle: Text(
+        unter,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: entwurf != null ? TextStyle(color: f.error, fontStyle: FontStyle.italic) : null,
+      ),
       trailing: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.end, children: [
         if (letzte != null) Text(zeitKurz(letzte.zeit), style: Theme.of(context).textTheme.labelSmall),
         if (g.ungelesen > 0) ...[
           const SizedBox(height: 4),
           Badge(label: Text('${g.ungelesen}'), backgroundColor: g.istNotfallKanal ? Colors.red : f.primary),
+        ] else if (ungelesen) ...[
+          // von Hand als ungelesen markiert: Punkt ohne Zahl
+          const SizedBox(height: 4),
+          Badge(key: const Key('ungelesen-punkt'), smallSize: 10, backgroundColor: f.primary),
         ],
       ]),
       onTap: onTap,
+      onLongPress: menue,
+      ),
     );
   }
-}
-
-/// Rundes Bild: Notfall rot, Kanal Megafon, Gruppe, DM mit Initialen.
-class GespraechsBild extends StatelessWidget {
-  const GespraechsBild({super.key, required this.dienst, required this.gespraech, this.radius = 22});
-  final MessengerDienst dienst;
-  final Gespraech gespraech;
-  final double radius;
-
-  @override
-  Widget build(BuildContext context) {
-    final g = gespraech;
-    final f = Theme.of(context).colorScheme;
-    if (g.istNotfallKanal) {
-      return CircleAvatar(radius: radius, backgroundColor: const Color(0xFFB91C1C), child: const Icon(Icons.warning_amber_rounded, color: Colors.white));
-    }
-    if (g.istKanal) {
-      return CircleAvatar(radius: radius, backgroundColor: f.tertiaryContainer, child: Icon(Icons.campaign_outlined, color: f.onTertiaryContainer));
-    }
-    if (g.istGruppe) {
-      return CircleAvatar(radius: radius, backgroundColor: f.secondaryContainer, child: Icon(Icons.groups_outlined, color: f.onSecondaryContainer));
-    }
-    final name = dienst.titel(g);
-    return CircleAvatar(radius: radius, backgroundColor: farbeFuer(name), child: Text(initialen(name), style: const TextStyle(color: Colors.white)));
-  }
-}
-
-String initialen(String name) {
-  final t = name.trim().split(RegExp(r'\s+')).where((s) => s.isNotEmpty).toList();
-  if (t.isEmpty) return '?';
-  return (t.first[0] + (t.length > 1 ? t.last[0] : '')).toUpperCase();
-}
-
-/// Gleichbleibende Farbe je Name (wie hueFromString der PWA).
-Color farbeFuer(String s) {
-  var h = 0;
-  for (final c in s.codeUnits) {
-    h = (h * 31 + c) & 0x7fffffff;
-  }
-  return HSLColor.fromAHSL(1, (h % 360).toDouble(), 0.45, 0.45).toColor();
 }
 
 /// "14:05", "gestern", "Mo", "3.12."
@@ -309,8 +373,10 @@ String zeitKurz(DateTime z, {DateTime? jetzt}) {
   final heute = DateTime(n.year, n.month, n.day);
   final tag = DateTime(z.year, z.month, z.day);
   final d = heute.difference(tag).inDays;
-  if (d == 0) return '${z.hour.toString().padLeft(2, '0')}:${z.minute.toString().padLeft(2, '0')}';
-  if (d == 1) return 'gestern';
-  if (d < 7) return const ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'][z.weekday - 1];
-  return '${z.day}.${z.month}.';
+  // Formate und Sprache aus den Einstellungen (Darstellung)
+  final f = Darstellung.aktuell;
+  if (d == 0) return f.uhr(z);
+  if (d == 1) return f.gestern;
+  if (d < 7) return f.wochentag(z.weekday);
+  return f.datumKurz(z);
 }

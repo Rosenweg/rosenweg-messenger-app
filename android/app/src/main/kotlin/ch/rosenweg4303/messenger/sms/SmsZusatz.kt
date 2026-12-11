@@ -28,7 +28,10 @@ object SmsZusatz {
     const val SIM = "sim"
     const val EIGENE_MELDUNG = "eigene_meldung"
 
-    val ALLE = listOf(EINSTELLUNGEN, ANGEHEFTET, ARCHIV, PAPIERKORB, NAMEN, ENTWUERFE, STICHWOERTER, GEPLANT, SIM, EIGENE_MELDUNG)
+    /** Ausfuehrlicher Fehlertext je nicht gesendeter Nachricht: {"s12": "…", "m7": "…"} */
+    const val SENDEFEHLER = "sendefehler"
+
+    val ALLE = listOf(EINSTELLUNGEN, ANGEHEFTET, ARCHIV, PAPIERKORB, NAMEN, ENTWUERFE, STICHWOERTER, GEPLANT, SIM, EIGENE_MELDUNG, SENDEFEHLER)
 
     private fun prefs(c: Context): SharedPreferences = c.getSharedPreferences("sms_zusatz", Context.MODE_PRIVATE)
 
@@ -97,5 +100,17 @@ object SmsZusatz {
     fun simFuer(c: Context, threadId: Long): Int? {
         val o = objekt(c, SIM)
         return if (o.has(threadId.toString())) o.optInt(threadId.toString()) else null
+    }
+
+    /** Fehlertext merken (die letzten 100), null = gesendet (Eintrag weg). */
+    @Synchronized
+    fun sendefehlerSetzen(c: Context, schluessel: String, text: String?) {
+        val alt = objekt(c, SENDEFEHLER)
+        if (text == null && !alt.has(schluessel)) return
+        val neu = JSONObject()
+        val namen = alt.keys().asSequence().filter { it != schluessel }.toList().takeLast(99)
+        for (k in namen) neu.put(k, alt.optString(k))
+        if (text != null) neu.put(schluessel, text)
+        setzen(c, SENDEFEHLER, neu.toString())
     }
 }

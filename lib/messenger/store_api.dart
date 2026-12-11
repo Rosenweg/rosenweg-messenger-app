@@ -48,6 +48,20 @@ class Person {
   Map<String, dynamic> zuJson() => {'id': id, 'name': name, 'email': email, 'stweg': stweg, 'avatar': avatar};
 }
 
+/// Ein Mitglied aus `GET /api/conversations/:id/members`.
+class Mitglied {
+  const Mitglied({required this.userId, required this.rolle});
+  final String userId;
+
+  /// `admin`, `member`, `readonly` (Kanaele auch `publisher`).
+  final String rolle;
+
+  factory Mitglied.ausJson(Map j) => Mitglied(userId: '${j['userId']}', rolle: '${j['role'] ?? 'member'}');
+}
+
+/// Rollen, die Admins in Gruppen vergeben (wie CONV_ROLES im message-store).
+const gruppenRollen = ['admin', 'member', 'readonly'];
+
 /// Eine Seite Verlauf.
 typedef VerlaufSeite = ({List<Nachricht> nachrichten, bool mehr});
 
@@ -88,6 +102,25 @@ abstract class StoreApi {
   /// `POST /api/conversations {kind, title?, memberIds}` → neues Gespraech.
   Future<Gespraech?> anlegen({required String art, required List<String> mitglieder, String? titel});
 
+  /// `GET /api/conversations/:id/members` (jedes Mitglied darf lesen).
+  Future<List<Mitglied>> mitglieder(String convId);
+
+  /// `PATCH /api/conversations/:id {title}` (nur Admins).
+  Future<void> umbenennen(String convId, String titel);
+
+  /// `PATCH /api/conversations/:id {avatar}`: kleine data:-URL, null = entfernen
+  /// (nur Admins, hoechstens 400 000 Zeichen).
+  Future<void> gruppenBildSetzen(String convId, String? dataUrl);
+
+  /// `POST /api/conversations/:id/members {userIds}` (nur Admins, Rolle member).
+  Future<void> mitgliederHinzufuegen(String convId, List<String> userIds);
+
+  /// `DELETE /api/conversations/:id/members/:userId` (nur Admins).
+  Future<void> mitgliedEntfernen(String convId, String userId);
+
+  /// `POST /api/conversations/:id/members/:userId/role {role}` (nur Admins).
+  Future<void> rolleSetzen(String convId, String userId, String rolle);
+
   /// Beliebiger JSON-Aufruf (Geraete, Schluessel, Verlaufsabgleich).
   Future<Object?> json(String methode, String pfad, [Object? koerper]);
 
@@ -96,6 +129,17 @@ abstract class StoreApi {
 
   /// `GET /api/media/:id` → Bytes (in DMs Chiffrat).
   Future<Uint8List> herunterladen(String mediaId);
+}
+
+/// Antwort des message-store „am Server nicht eingerichtet“ (503 mit
+/// `code` fcm_not_configured / webpush_not_configured; aeltere Server nur mit
+/// dem Text in `error`). Ein 503 des Webservers (message-store weg) hat beides
+/// nicht und bleibt „Server nicht erreichbar“.
+bool nichtEingerichtet(Object? j) {
+  if (j is! Map) return false;
+  const codes = {'fcm_not_configured', 'webpush_not_configured'};
+  const texte = {'fcm not configured', 'web-push not configured'};
+  return codes.contains(j['code']) || texte.contains(j['error']);
 }
 
 class HttpStoreApi implements StoreApi {
@@ -122,6 +166,9 @@ class HttpStoreApi implements StoreApi {
     if (r.statusCode >= 200 && r.statusCode < 300) return j;
     final text = j is Map && j['error'] is String ? j['error'] as String : 'Messenger-Server: Fehler ${r.statusCode}';
     if (r.statusCode == 403) throw KeineBerechtigung(text, j);
+    // 503 des message-store selbst („kein Schluessel am Server“) ist eine Antwort,
+    // kein Ausfall: FCM schaltet dann auf die eigene Verbindung um.
+    if (r.statusCode == 503 && nichtEingerichtet(j)) throw ApiFehler(503, text, j);
     if (r.statusCode >= 502 && r.statusCode <= 504) throw ServerNichtErreichbar();
     throw ApiFehler(r.statusCode, text, j);
   }
@@ -184,6 +231,32 @@ class HttpStoreApi implements StoreApi {
   }
 
   static String _c(String id) => Uri.encodeComponent(id);
+
+  @override
+  Future<List<Mitglied>> mitglieder(String convId) async {
+    final j = await _anfrage('GET', '/api/conversations/${_c(convId)}/members');
+    final l = j is Map ? j['members'] : null;
+    return [for (final x in (l is List ? l : const [])) if (x is Map) Mitglied.ausJson(x)];
+  }
+
+  @override
+  Future<void> umbenennen(String convId, String titel) => _anfrage('PATCH', '/api/conversations/${_c(convId)}', {'title': titel});
+
+  @override
+  Future<void> gruppenBildSetzen(String convId, String? dataUrl) =>
+      _anfrage('PATCH', '/api/conversations/${_c(convId)}', {'avatar': dataUrl});
+
+  @override
+  Future<void> mitgliederHinzufuegen(String convId, List<String> userIds) =>
+      _anfrage('POST', '/api/conversations/${_c(convId)}/members', {'userIds': userIds});
+
+  @override
+  Future<void> mitgliedEntfernen(String convId, String userId) =>
+      _anfrage('DELETE', '/api/conversations/${_c(convId)}/members/${_c(userId)}');
+
+  @override
+  Future<void> rolleSetzen(String convId, String userId, String rolle) =>
+      _anfrage('POST', '/api/conversations/${_c(convId)}/members/${_c(userId)}/role', {'role': rolle});
 
   @override
   Future<MqttDaten> mqttToken(String geraetId) async {

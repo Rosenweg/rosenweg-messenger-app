@@ -9,17 +9,24 @@ import 'package:rosenweg_basis/rosenweg_basis.dart';
 import 'app.dart';
 import 'attrappe.dart';
 import 'messenger/aufbau.dart';
+import 'messenger/dienst.dart';
+import 'messenger/e2e/dm.dart';
 import 'messenger/erweiterungen.dart';
 import 'plattform/android_dienst.dart';
 import 'plattform/desktop.dart';
 import 'plattform/fcm.dart';
+import 'plattform/meldung_android.dart';
+import 'plattform/meldung_system.dart';
 import 'plattform/notfall_android.dart';
 import 'plattform/notfall_hintergrund.dart';
+import 'plattform/selbst_loeschen.dart';
 import 'plattform/system_hinweise.dart';
 import 'seiten/haupt.dart';
+import 'seiten/rahmen.dart';
 import 'seiten/vorfuehrung.dart';
 
-/// rosenwegStarten (rosenweg_basis): Logdatei, Fehlerfang, Anmeldung
+/// messengerStarten (lib/seiten/rahmen.dart, wie rosenwegStarten der Basis,
+/// dazu Darstellung und App-Sperre): Logdatei, Fehlerfang, Anmeldung
 /// (Anmeldeschirm mit Karte, QR, Konto; an Stationen still per Kerberos;
 /// auf geteilten Telefonen ueber Rosenweg Geraet) und der Updater
 /// (aus auf Rosenweg-Stationen, Android, iOS). Erst danach kommt [Haupt].
@@ -32,8 +39,11 @@ Future<void> main(List<String> args) async {
     await Benachrichtigung.einrichten(appAngaben);
     await fcmEinrichten();
     await desktopEinrichten(args);
+    // Abmelden am geteilten Telefon: Kotlin loescht selbst, die offene App hilft mit
+    SelbstLoeschen.einrichten();
   }
-  rosenwegStarten(
+  // wie rosenwegStarten, dazu Darstellung (Thema, Schrift, Sprache) und App-Sperre
+  messengerStarten(
     appAngaben,
     (sitzung) => Haupt(sitzung: sitzung),
     sitzung: attrappe ? RosenwegSitzung(appAngaben, transport: Attrappe()) : null,
@@ -62,7 +72,8 @@ Future<void> messengerHintergrund() async {
     final geteilt = await kanal.invokeMethod<bool>('geteilt') ?? false;
     await Benachrichtigung.einrichten(appAngaben);
     const nativ = NotfallAndroid();
-    final d = MessengerTeile(appAngaben, geteilt: geteilt, unterordner: 'messenger-dienst').dienst(
+    late final MessengerDienst d;
+    d = MessengerTeile(appAngaben, geteilt: geteilt, unterordner: 'messenger-dienst').dienst(
       kennungVorsilbe: 'svc',
       hinweise: SystemHinweise(
         app: appAngaben,
@@ -72,12 +83,19 @@ Future<void> messengerHintergrund() async {
         beiKrise: (a) => unawaited(Zustellweg.krise(a)),
         // Notfall aus MQTT: Alarm in Kotlin, auch wenn die App zu ist (Kotlin fasst FCM und MQTT zusammen)
         notfallNativ: nativ,
+        konto: () => d.eigeneId,
       ),
       notfallSelbstWiederholen: false,
       notfallBekannt: nativ.istBekannt,
     );
-    d.sichtbar(false); // nie "gelesen" melden: das tut nur die App (ausser „Verstanden“)
+    d.sichtbar(false); // nie "gelesen" melden: das tut nur die App (ausser „Verstanden“ und Knopf in der Meldung)
     NotfallBruecke(d).anmelden();
+    // Knoepfe der Meldungen (Antworten, gelesen, Verlauf) und FCM, wenn die eigene Verbindung fehlt
+    MeldungBruecke(d, push: (p) async {
+      final m = await pushAuswerten(appAngaben, p, geteilt: geteilt);
+      if (m != null) await meldungZeigen(appAngaben, m);
+    }).anmelden();
+    VerlaufsMelder(d.dm as E2eDm, vordergrund: () => appSichtbar, zeigen: (m) => meldungZeigen(appAngaben, m)).anmelden();
     await d.starten();
   } on PlatformException catch (e) {
     Protokoll.schreiben('Vordergrund-Dienst: Start', e);
@@ -101,5 +119,24 @@ Future<void> notfallHintergrund() async {
     Protokoll.schreiben('Notfall: Hintergrund', e);
   } finally {
     await NotfallAndroid.fertig();
+  }
+}
+
+/// Einstieg der kurzen Engine ohne Fenster fuer die Meldungen (Android,
+/// android/.../meldung/MeldungKanal.kt): FCM-Datennachrichten zu Meldungen mit
+/// Knoepfen machen und gedrueckte Knoepfe ausfuehren (Antworten, gelesen,
+/// Verlaufsanfrage), wenn weder App noch Vordergrund-Dienst laeuft
+/// (lib/plattform/meldung_android.dart).
+@pragma('vm:entry-point')
+Future<void> meldungHintergrund() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  DartPluginRegistrant.ensureInitialized();
+  Protokoll.einrichten(appAngaben.ordner);
+  try {
+    await Benachrichtigung.einrichten(appAngaben);
+    await meldungImHintergrund(appAngaben, geteilt: await geteiltGemerkt());
+  } catch (e) {
+    Protokoll.schreiben('Meldung: Hintergrund', e);
+    await MeldungAndroid.fertig();
   }
 }

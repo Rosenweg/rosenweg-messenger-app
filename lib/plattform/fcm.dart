@@ -37,9 +37,12 @@ Future<bool> firebaseBereit() => _firebase ??= () async {
       }
     }();
 
-/// Beim Start (vor runApp): Hintergrund-Empfang anmelden.
+/// Beim Start (vor runApp): Hintergrund-Empfang anmelden. Android nicht: dort
+/// nimmt Kotlin die Datennachrichten direkt an (notfall/NotfallFcm.kt) und
+/// macht die Meldung mit Knoepfen in einer Engine der App
+/// (lib/plattform/meldung_android.dart).
 Future<void> fcmEinrichten() async {
-  if (!fcmMoeglich) return;
+  if (!fcmMoeglich || defaultTargetPlatform == TargetPlatform.android) return;
   try {
     FirebaseMessaging.onBackgroundMessage(fcmImHintergrund);
   } catch (e) {

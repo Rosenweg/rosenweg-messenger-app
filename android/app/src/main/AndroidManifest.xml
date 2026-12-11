@@ -19,6 +19,8 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <!-- App-Sperre mit Fingerabdruck/Gesicht (sperre/GeraeteSperre.kt); normale Berechtigung, ohne Nachfrage -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <!-- Stufe 2: SMS/MMS als Standard-SMS-App, nur auf geteilten Rosenweg-Telefonen
          (lib/sms, android/.../sms/SmsModus.kt). Auf privaten Telefonen sind die
          SMS-Bausteine per PackageManager aus und es wird nichts davon angefragt. -->
@@ -29,6 +31,9 @@
     <uses-permission android:name="android.permission.RECEIVE_WAP_PUSH" />
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <!-- Sprachnachricht als MMS aufnehmen (sms/Aufnahme.kt); erst beim Aufnehmen gefragt -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
     <!-- Genaue Wecker: Notfall-Wiederholung alle 2 min, geplante SMS. Nur SCHEDULE_EXACT_ALARM
@@ -185,6 +190,8 @@
         <receiver android:name=".sms.SmsGesendet" android:exported="false" />
         <receiver android:name=".sms.SmsZugestellt" android:exported="false" />
         <receiver android:name=".sms.MeldungAktion" android:exported="false" />
+        <!-- Knoepfe der Rosenweg-Meldungen: Antworten, Als gelesen markieren, Verlauf bestaetigen/ablehnen -->
+        <receiver android:name=".meldung.ChatAktion" android:exported="false" />
         <receiver android:name=".sms.GeplantWecker" android:exported="false" />
         <receiver
             android:name=".sms.GeplantNeuStellen"
@@ -206,11 +213,27 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+        <!-- Abmelden am geteilten Telefon: der Messenger loescht die Daten der Person selbst
+             (Notfall-Sonderrechte bleiben), abmeldung/SelbstLoeschen.kt. Senden und fragen darf
+             nur Rosenweg Geraet (Signatur-Recht ANLAGE); auch bei geschlossener App. -->
+        <receiver
+            android:name=".abmeldung.AbmeldungEmpfang"
+            android:exported="true"
+            android:permission="ch.rosenweg4303.permission.ANLAGE">
+            <intent-filter>
+                <action android:name="ch.rosenweg4303.ABGEMELDET" />
+            </intent-filter>
+        </receiver>
+        <provider
+            android:name=".abmeldung.LoeschBestaetigung"
+            android:authorities="${applicationId}.rosenweg.loeschen"
+            android:exported="true"
+            android:permission="ch.rosenweg4303.permission.ANLAGE" />
         <!-- FCM: Kanal fuer Meldungen, die Google selbst zeigt (die App schickt nur Daten) -->
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_channel_id"
             android:value="ch.rosenweg4303.messenger.nachrichten" />
-        <!-- Ruecksprung der Anmeldung (ch.rosenweg4303.messenger:/anmeldung) bringt
+        <!-- Ruecksprung der Anmeldung (ch.rosenweg4303.messages:/anmeldung) bringt
              rosenweg_basis mit (RuecksprungActivity, Schema = applicationId). -->
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->

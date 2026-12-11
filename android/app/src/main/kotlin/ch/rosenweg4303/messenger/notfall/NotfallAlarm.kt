@@ -203,18 +203,77 @@ object NotfallAlarm {
 
     const val TEXT_OHNE = "Notfall – bitte bestätigen."
 
-    /** Wiederhol-Wecker (auch nach Prozess-Ende): erneut alarmieren, solange offen. */
-    fun wiederhole(c: Context) {
+    /**
+     * Wiederhol-Wecker (auch nach Prozess-Ende): erneut alarmieren, solange offen.
+     * Vorher fragt der Server, ob die Person schon auf einem anderen Geraet bestaetigt hat
+     * ([NotfallKanal.standPruefen]); die Antwort beendet den Alarm nur ueber [standErledigt]
+     * und nur, wenn sie zu dieser Abfrage passt ([NotfallStand.darfStillen]). Der
+     * Alarm wartet darauf hoechstens [PRUEFEN_MS] - ohne Antwort (kein Netz, Server weg)
+     * klingelt er wie bisher. [fertig] am Ende (BroadcastReceiver.goAsync). Nur Haupt-Faden.
+     */
+    fun wiederhole(c: Context, fertig: () -> Unit = {}) {
         val app = c.applicationContext
-        val o = offen(app) ?: return
+        val o = offen(app) ?: return fertig()
         if (System.currentTimeMillis() - o.start > HOECHSTENS_MS) {
             Log.i(TAG, "Notfall: 60 min ohne Bestaetigung - Wiederholung endet")
             allesAus(app, vergessen = true)
-            return
+            return fertig()
         }
-        alarmieren(app, o)
         planeWiederholung(app)
+        val p = NotfallPruefung(o.convId, o.start, o.schluessel, System.currentTimeMillis() + PRUEFEN_MS)
+        val fragt = o.schluessel.any { NotfallStand.gueltig(it) } && try {
+            synchronized(this) { pruefung = p }
+            NotfallKanal.standPruefen(app, p)
+        } catch (e: Exception) {
+            Log.w(TAG, "Stand pruefen", e)
+            false
+        }
+        if (!fragt) {
+            synchronized(this) { if (pruefung == p) pruefung = null }
+            alarmieren(app, o)
+            return fertig()
+        }
+        haupt.postDelayed({
+            try {
+                synchronized(this) { if (pruefung == p) pruefung = null } // spaetere Antworten gelten nicht
+                // noch derselbe offene Alarm (nicht quittiert, nicht entwarnt)?
+                val jetzt = offen(app)
+                if (jetzt != null && jetzt.start == o.start) alarmieren(app, jetzt)
+            } finally {
+                fertig()
+            }
+        }, PRUEFEN_MS)
     }
+
+    /** Laufende Abfrage beim Server (nur im Speicher: nach Prozess-Ende gilt keine Antwort). */
+    private var pruefung: NotfallPruefung? = null
+
+    /**
+     * Antwort auf [NotfallKanal.standPruefen]: [bestaetigt] = Schluessel, die der Server als
+     * erledigt meldet (bestaetigt auf einem anderen Geraet, entwarnt, geloescht, abgelaufen).
+     * Still nur, wenn [NotfallStand.darfStillen] alles bejaht; sonst klingelt es weiter.
+     */
+    @Synchronized
+    fun standErledigt(c: Context, convId: String, start: Long, schluessel: Set<String>, bestaetigt: Set<String>): Boolean {
+        val app = c.applicationContext
+        val o = offen(app)
+        if (!NotfallStand.darfStillen(
+                o?.convId, o?.start ?: 0L, o?.schluessel ?: emptySet(), pruefung,
+                convId, start, schluessel, bestaetigt, System.currentTimeMillis()
+            )
+        ) {
+            Log.i(TAG, "Notfall: Antwort des Servers passt nicht (mehr) - Alarm bleibt")
+            return false
+        }
+        pruefung = null
+        bekanntMerken(app, o!!.schluessel)
+        allesAus(app, vergessen = true)
+        return true
+    }
+
+    /** So lange wartet eine Wiederholung auf die Antwort des Servers (goAsync erlaubt ~10 s). */
+    private const val PRUEFEN_MS = 6_000L
+    private val haupt = android.os.Handler(android.os.Looper.getMainLooper())
 
     /** Nach Neustart/Update: offenen Alarm wieder einplanen (er klingelt beim naechsten Termin). */
     fun neuPlanen(c: Context) {

@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /// Ein SMS/MMS-Gespraech (wie ThreadActivity des Forks): Verlauf mit
 /// Anhaengen, Senden mit Zeichenzaehler und SIM-Wahl, Anhaenge mit
-/// Bildverkleinerung auf das MMS-Limit, Entwurf, geplante Nachrichten und die
-/// Menues fuer Gespraech und Nachricht.
+/// Bild- und Videoverkleinerung auf das MMS-Limit, Sprachnachricht, Kontakt
+/// (vCard), Entwurf, geplante Nachrichten, Mehrfachauswahl, Sprung zur
+/// Nachricht (Suche) und die Menues fuer Gespraech und Nachricht.
 library;
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -16,16 +18,21 @@ import 'package:rosenweg_basis/rosenweg_basis.dart';
 import '../sms/sms_dienst.dart';
 import '../sms/sms_modell.dart';
 import 'chats.dart';
+import 'darstellung.dart';
+import 'nachricht_aktionen.dart' show textAuswaehlen;
 import 'sms_verwaltung.dart';
 
 class SmsGespraechsAnsicht extends StatefulWidget {
-  const SmsGespraechsAnsicht({super.key, required this.sms, required this.threadId, this.anhaenge = const [], this.mitKopf = true});
+  const SmsGespraechsAnsicht({super.key, required this.sms, required this.threadId, this.anhaenge = const [], this.mitKopf = true, this.ziel});
   final SmsDienst sms;
   final int threadId;
 
   /// Vorgegebene Anhaenge (Teilen, Weiterleiten)
   final List<SmsAnhangDaten> anhaenge;
   final bool mitKopf;
+
+  /// Nachricht, zu der die Ansicht springt (Suche): [SmsNachricht.schluessel].
+  final String? ziel;
 
   @override
   State<SmsGespraechsAnsicht> createState() => _SmsGespraechsAnsichtState();
@@ -43,6 +50,12 @@ class _SmsGespraechsAnsichtState extends State<SmsGespraechsAnsicht> {
   int? _spielt;
   StreamSubscription<int>? _ab;
 
+  /// Mehrfachauswahl (cab_thread des Forks): Schluessel der Nachrichten.
+  final _auswahl = <String>{};
+  final _schluessel = <String, GlobalKey>{};
+  String? _leuchten;
+  Timer? _leuchtTimer;
+
   SmsDienst get s => widget.sms;
   int get t => widget.threadId;
 
@@ -56,13 +69,16 @@ class _SmsGespraechsAnsichtState extends State<SmsGespraechsAnsicht> {
       if (mounted) setState(() => _spielt = null);
     });
     unawaited(s.aktiv(t));
-    unawaited(_laden(gelesen: true));
+    unawaited(_laden(gelesen: true).then((_) {
+      if (widget.ziel != null) unawaited(_springen(widget.ziel!));
+    }));
   }
 
   @override
   void dispose() {
     s.aenderung.removeListener(_laden);
     _entwurf?.cancel();
+    _leuchtTimer?.cancel();
     unawaited(s.entwurfSetzen(t, _text.text));
     unawaited(s.aktiv(null));
     unawaited(_ab?.cancel());
@@ -88,6 +104,100 @@ class _SmsGespraechsAnsichtState extends State<SmsGespraechsAnsicht> {
       if (gelesen || (g != null && g.ungelesen > 0)) await s.gelesen(t);
     } catch (e) {
       if (mounted) zeigeMeldung(context, 'SMS laden: $e');
+    }
+  }
+
+  GlobalKey _schluesselFuer(String k) => _schluessel.putIfAbsent(k, GlobalKey.new);
+
+  /// Zur Nachricht springen (Suche): fehlt sie, aeltere nachladen; dann
+  /// hinscrollen und kurz aufleuchten (wie gespraech.dart).
+  Future<bool> _springen(String k) async {
+    final l = await s.nachrichtenBis(t, k, schon: _liste);
+    if (!mounted) return false;
+    if (l == null) {
+      zeigeMeldung(context, 'Die Nachricht ist nicht mehr da.');
+      return false;
+    }
+    _leuchtTimer?.cancel();
+    setState(() {
+      _liste = l;
+      _leuchten = k;
+    });
+    _leuchtTimer = Timer(const Duration(milliseconds: 1500), () {
+      if (mounted) setState(() => _leuchten = null);
+    });
+    await _hinScrollen(l, l.indexWhere((n) => n.schluessel == k));
+    return true;
+  }
+
+  /// Die Liste baut nur Sichtbares: schrittweise Richtung Ziel springen, bis
+  /// seine Blase steht, dann mittig zeigen.
+  Future<void> _hinScrollen(List<SmsNachricht> liste, int pos) async {
+    if (pos < 0) return;
+    final k = liste[pos].schluessel;
+    final vorn = s.geplantFuer(t).length;
+    final ziel = vorn + liste.length - 1 - pos; // Index in der umgekehrten Liste
+    for (var i = 0; i < 60 && mounted; i++) {
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted) return;
+      final c = _schluessel[k]?.currentContext;
+      if (c != null && c.mounted) {
+        await Scrollable.ensureVisible(c, alignment: 0.5, duration: const Duration(milliseconds: 250));
+        return;
+      }
+      if (!_scroll.hasClients) return;
+      var lo = 1 << 30, hi = -1;
+      for (var j = 0; j < liste.length; j++) {
+        if (_schluessel[liste[j].schluessel]?.currentContext != null) {
+          final x = vorn + liste.length - 1 - j;
+          lo = min(lo, x);
+          hi = max(hi, x);
+        }
+      }
+      final p = _scroll.position;
+      final schritt = hi < 0 ? p.viewportDimension : (ziel < lo ? ziel - lo : ziel - hi) * max(30.0, p.viewportDimension / (hi - lo + 1));
+      final neu = (p.pixels + schritt).clamp(p.minScrollExtent, p.maxScrollExtent).toDouble();
+      if (neu == p.pixels) return;
+      _scroll.jumpTo(neu);
+    }
+  }
+
+  // --- Mehrfachauswahl ---
+
+  void _waehlen(SmsNachricht n) => setState(() {
+        if (!_auswahl.remove(n.schluessel)) _auswahl.add(n.schluessel);
+      });
+
+  List<SmsNachricht> get _gewaehlt => [for (final n in _liste ?? const <SmsNachricht>[]) if (_auswahl.contains(n.schluessel)) n];
+
+  /// Aktion der Auswahlleiste fuer alle gewaehlten Nachrichten.
+  Future<void> _mehrere(String w) async {
+    final l = _gewaehlt;
+    final g = _g;
+    switch (w) {
+      case 'alle':
+        setState(() => _auswahl.addAll([for (final n in _liste ?? const <SmsNachricht>[]) n.schluessel]));
+      case 'kopieren':
+        await Clipboard.setData(ClipboardData(text: smsAlsText(s, g, l)));
+        if (mounted) zeigeMeldung(context, l.length == 1 ? 'Kopiert.' : '${l.length} Nachrichten kopiert.');
+        setState(_auswahl.clear);
+      case 'teilen':
+        await s.teilenText(smsAlsText(s, g, l));
+        setState(_auswahl.clear);
+      case 'speichern':
+        for (final n in l) {
+          for (final a in n.anhaenge) {
+            final b = await s.teilLesen(a.teil);
+            if (b != null && mounted) await dateiSpeichern(context, DateiDaten(name: a.name.isEmpty ? 'anhang' : a.name, bytes: b, typ: a.typ));
+          }
+        }
+      case 'loeschen':
+        final ja = await bestaetigen(context, l.length == 1 ? 'Nachricht löschen?' : '${l.length} Nachrichten löschen?',
+            text: s.einstellungen.papierkorb ? 'Sie kommen in den Papierkorb.' : 'Sie werden endgültig gelöscht.');
+        if (ja) {
+          await s.nachrichtenLoeschen(t, l);
+          if (mounted) setState(_auswahl.clear);
+        }
     }
   }
 
@@ -118,6 +228,7 @@ class _SmsGespraechsAnsichtState extends State<SmsGespraechsAnsicht> {
     final text = _text.text.trim();
     if ((text.isEmpty && _anhaenge.isEmpty) || _sendet) return;
     if (_adressen.isEmpty) return;
+    if (!await _gruppeGeklaert()) return;
     setState(() => _sendet = true);
     try {
       await s.senden(_adressen, text, sim: _sim, anhaenge: _anhaenge);
@@ -137,12 +248,37 @@ class _SmsGespraechsAnsichtState extends State<SmsGespraechsAnsicht> {
       zeigeMeldung(context, 'Zuerst eine Nachricht schreiben.');
       return;
     }
+    if (!await _gruppeGeklaert()) return;
+    if (!mounted) return;
     final z = await zeitWaehlen(context);
     if (z == null) return;
     await s.planen(threadId: t, adressen: _adressen, text: text, zeit: z, sim: _sim, anhaenge: _anhaenge);
     _text.clear();
     setState(() => _anhaenge = []);
     await s.entwurfSetzen(t, '');
+  }
+
+  /// Erster Versand an mehrere: Gruppen-MMS oder einzelne SMS fragen
+  /// (GroupMessageSendDialog des Forks); false = abgebrochen.
+  Future<bool> _gruppeGeklaert() async {
+    if (_adressen.length < 2 || s.einstellungen.gruppenMmsEntschieden) return true;
+    final w = await gruppenAbfrage(context);
+    if (w == null) return false;
+    await s.einstellungSetzen('gruppenMms', w);
+    return true;
+  }
+
+  /// Sprachnachricht aufnehmen und anhaengen.
+  Future<void> _sprachnachricht() async {
+    final a = await sprachnachrichtAufnehmen(context, s);
+    if (a != null && mounted) setState(() => _anhaenge.add(a));
+  }
+
+  /// Kontakt waehlen und als vCard anhaengen.
+  Future<void> _kontakt() async {
+    final k = await kontaktWaehlen(context, s);
+    if (k == null || !mounted) return;
+    setState(() => _anhaenge.add((name: vcardName(k), typ: 'text/x-vcard', bytes: Uint8List.fromList(utf8.encode(vcardSchreiben(k))))));
   }
 
   Future<void> _anhang({bool foto = false}) async {
@@ -154,7 +290,9 @@ class _SmsGespraechsAnsichtState extends State<SmsGespraechsAnsicht> {
       l = await dateienWaehlen(context, mehrere: true);
     }
     for (final d in l) {
-      final a = await mmsTauglich(d, s.einstellungen.mmsGrenze);
+      final gross = d.typ.startsWith('video/') && s.einstellungen.mmsGrenze >= 0 && d.bytes.length > s.einstellungen.mmsGrenze;
+      if (gross && mounted) zeigeMeldung(context, '„${d.name}“ wird verkleinert …');
+      final a = await mmsTauglich(d, s.einstellungen.mmsGrenze, video: s.videoVerkleinern);
       if (!mounted) return;
       if (a == null) {
         zeigeMeldung(context, '„${d.name}“ ist zu gross für eine MMS (${mmsGrenzen[s.einstellungen.mmsGrenze]}).');
@@ -173,7 +311,16 @@ class _SmsGespraechsAnsichtState extends State<SmsGespraechsAnsicht> {
           final geplant = s.geplantFuer(t);
           final antwortbar = g != null && !g.adressen.every(istKurznummerMitBuchstaben);
           return Column(children: [
-            if (widget.mitKopf && g != null) ...[SmsKopf(sms: s, gespraech: g), const Divider(height: 1)],
+            if (_auswahl.isNotEmpty)
+              SmsAuswahlLeiste(
+                anzahl: _auswahl.length,
+                alle: _auswahl.length < (liste?.length ?? 0),
+                text: _gewaehlt.any((n) => n.text.isNotEmpty),
+                anhaenge: _gewaehlt.any((n) => n.anhaenge.isNotEmpty),
+                aktion: _mehrere,
+                zu: () => setState(_auswahl.clear),
+              )
+            else if (widget.mitKopf && g != null) ...[SmsKopf(sms: s, gespraech: g), const Divider(height: 1)],
             Expanded(
               child: liste == null
                   ? const LadeAnzeige(text: 'SMS werden geladen …')
@@ -202,9 +349,13 @@ class _SmsGespraechsAnsichtState extends State<SmsGespraechsAnsicht> {
                             return Column(children: [
                               if (tag) _TagZeile(n.datum),
                               SmsBlase(
+                                key: _schluesselFuer(n.schluessel),
                                 sms: s,
                                 gespraech: g,
                                 nachricht: n,
+                                gewaehlt: _auswahl.contains(n.schluessel),
+                                leuchten: _leuchten == n.schluessel,
+                                tippen: _auswahl.isEmpty ? null : () => _waehlen(n),
                                 spielt: _spielt,
                                 abspielen: (teil) async {
                                   if (_spielt == teil) {
@@ -215,17 +366,28 @@ class _SmsGespraechsAnsichtState extends State<SmsGespraechsAnsicht> {
                                     setState(() => _spielt = teil);
                                   }
                                 },
-                                menue: () => nachrichtMenue(context, s, g, n),
+                                menue: () => _auswahl.isNotEmpty ? _waehlen(n) : nachrichtMenue(context, s, g, n, auswaehlen: () => _waehlen(n)),
                               ),
                             ]);
                           },
                         ),
             ),
             if (!antwortbar && g != null)
-              Padding(
-                padding: const EdgeInsets.all(12),
-                child: Text('Auf diesen Absender kann man nicht antworten.',
-                    textAlign: TextAlign.center, style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant)),
+              // Tipp erklaert warum (InvalidNumberDialog des Forks)
+              InkWell(
+                key: const Key('sms-nicht-antwortbar'),
+                onTap: () => ungueltigeNummerZeigen(context, kurznummerHinweis),
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                    Flexible(
+                      child: Text('Auf diesen Absender kann man nicht antworten.',
+                          textAlign: TextAlign.center, style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant)),
+                    ),
+                    const SizedBox(width: 6),
+                    Icon(Icons.info_outline, size: 18, color: Theme.of(context).colorScheme.onSurfaceVariant, semanticLabel: 'Mehr dazu'),
+                  ]),
+                ),
               )
             else
               _eingabe(context),
@@ -253,7 +415,7 @@ class _SmsGespraechsAnsichtState extends State<SmsGespraechsAnsicht> {
                   Padding(
                     padding: const EdgeInsets.only(right: 6),
                     child: InputChip(
-                      avatar: Icon(_anhaenge[i].typ.startsWith('image/') ? Icons.image_outlined : Icons.attach_file),
+                      avatar: Icon(_anhangSymbol(_anhaenge[i].typ)),
                       label: Text('${_anhaenge[i].name} (${(_anhaenge[i].bytes.length / 1024).ceil()} KB)'),
                       onDeleted: () => setState(() => _anhaenge.removeAt(i)),
                     ),
@@ -267,11 +429,15 @@ class _SmsGespraechsAnsichtState extends State<SmsGespraechsAnsicht> {
               onSelected: (w) => switch (w) {
                 'foto' => _anhang(foto: true),
                 'planen' => _planen(),
+                'ton' => _sprachnachricht(),
+                'kontakt' => _kontakt(),
                 _ => _anhang(),
               },
               itemBuilder: (_) => [
                 if (kameraFuerFotos) const PopupMenuItem(value: 'foto', child: ListTile(leading: Icon(Icons.photo_camera_outlined), title: Text('Foto'))),
-                const PopupMenuItem(value: 'datei', child: ListTile(leading: Icon(Icons.image_outlined), title: Text('Bild oder Datei'))),
+                const PopupMenuItem(value: 'datei', child: ListTile(leading: Icon(Icons.image_outlined), title: Text('Bild, Video oder Datei'))),
+                const PopupMenuItem(value: 'ton', child: ListTile(leading: Icon(Icons.mic_none), title: Text('Sprachnachricht'))),
+                const PopupMenuItem(value: 'kontakt', child: ListTile(leading: Icon(Icons.contact_page_outlined), title: Text('Kontakt'))),
                 const PopupMenuItem(value: 'planen', child: ListTile(leading: Icon(Icons.schedule_send_outlined), title: Text('Später senden …'))),
               ],
             ),
@@ -330,6 +496,213 @@ class _SmsGespraechsAnsichtState extends State<SmsGespraechsAnsicht> {
   }
 }
 
+IconData _anhangSymbol(String typ) => typ.startsWith('image/')
+    ? Icons.image_outlined
+    : typ.startsWith('video/')
+        ? Icons.movie_outlined
+        : typ.startsWith('audio/')
+            ? Icons.mic_none
+            : typ.contains('vcard')
+                ? Icons.contact_page_outlined
+                : Icons.attach_file;
+
+/// Mehrere SMS als Text (Kopieren, Teilen): `[10.12.2026 14:05] Name: Text`.
+String smsAlsText(SmsDienst sms, SmsGespraech? g, Iterable<SmsNachricht> l) => [
+      for (final n in l)
+        if (n.text.isNotEmpty) '[${datumZeit(n.datum)}] ${n.eingehend ? _absenderName(g, n) : 'Du'}: ${n.text}',
+    ].join('\n');
+
+String _absenderName(SmsGespraech? g, SmsNachricht n) {
+  if (g == null) return n.adresse;
+  final i = g.adressen.indexWhere((a) => gleicheNummer(a, n.adresse));
+  return i >= 0 ? g.anzeige(i) : n.adresse;
+}
+
+/// Leiste der Mehrfachauswahl im Gespraech (cab_thread des Forks).
+class SmsAuswahlLeiste extends StatelessWidget {
+  const SmsAuswahlLeiste({super.key, required this.anzahl, required this.alle, required this.text, required this.anhaenge, required this.aktion, required this.zu});
+  final int anzahl;
+  final bool alle;
+  final bool text;
+  final bool anhaenge;
+  final void Function(String w) aktion;
+  final VoidCallback zu;
+
+  @override
+  Widget build(BuildContext context) => Material(
+        color: Theme.of(context).colorScheme.secondaryContainer,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+          child: Row(children: [
+            IconButton(tooltip: 'Auswahl beenden', onPressed: zu, icon: const Icon(Icons.close)),
+            Expanded(child: Text('$anzahl ausgewählt', key: const Key('sms-auswahl-zahl'), style: Theme.of(context).textTheme.titleMedium)),
+            if (alle) IconButton(tooltip: 'Alle auswählen', onPressed: () => aktion('alle'), icon: const Icon(Icons.select_all)),
+            if (text) IconButton(tooltip: 'Kopieren', onPressed: () => aktion('kopieren'), icon: const Icon(Icons.copy)),
+            if (text) IconButton(tooltip: 'Teilen', onPressed: () => aktion('teilen'), icon: const Icon(Icons.share_outlined)),
+            if (anhaenge) IconButton(tooltip: 'Anhänge speichern', onPressed: () => aktion('speichern'), icon: const Icon(Icons.download_outlined)),
+            IconButton(tooltip: 'Löschen', onPressed: () => aktion('loeschen'), icon: const Icon(Icons.delete_outline)),
+          ]),
+        ),
+      );
+}
+
+/// Gruppen-MMS oder einzelne SMS (GroupMessageSendDialog des Forks); null = abgebrochen.
+Future<bool?> gruppenAbfrage(BuildContext context) => showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Nachricht an mehrere'),
+        content: const Text('Eine Gruppen-MMS hält alle Antworten in einem Gespräch, der Anbieter kann dafür aber etwas verlangen. '
+            'Einzeln senden schickt jeder Person eine eigene SMS. Das lässt sich später in den Einstellungen ändern.'),
+        actions: [
+          TextButton(key: const Key('gruppe-einzeln'), onPressed: () => Navigator.pop(c, false), child: const Text('Einzeln senden')),
+          FilledButton(key: const Key('gruppe-mms'), onPressed: () => Navigator.pop(c, true), child: const Text('Gruppen-MMS')),
+        ],
+      ),
+    );
+
+/// Hinweis zu einer Nummer, auf die man nicht senden kann (InvalidNumberDialog des Forks).
+Future<void> ungueltigeNummerZeigen(BuildContext context, String text) => showDialog<void>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Ungültige Nummer'),
+        content: Text(text),
+        actions: [FilledButton(onPressed: () => Navigator.pop(c), child: const Text('OK'))],
+      ),
+    );
+
+/// Sprachnachricht aufnehmen (Kotlin Aufnahme.kt): Fenster mit laufender Zeit,
+/// "Anhängen" beendet, "Verwerfen" bricht ab. Die MMS-Grenze beendet von selbst.
+Future<SmsAnhangDaten?> sprachnachrichtAufnehmen(BuildContext context, SmsDienst sms) async {
+  bool ok;
+  try {
+    ok = await sms.aufnahmeStarten();
+  } catch (e) {
+    if (context.mounted) zeigeMeldung(context, 'Aufnahme geht nicht: $e', fehler: true);
+    return null;
+  }
+  if (!context.mounted) return null;
+  if (!ok) {
+    zeigeMeldung(context, 'Ohne Zugriff auf das Mikrofon gibt es keine Sprachnachricht.');
+    return null;
+  }
+  final start = DateTime.now();
+  final fertig = await showDialog<bool>(
+    context: context,
+    barrierDismissible: false,
+    builder: (c) => _AufnahmeFenster(sms: sms, start: start),
+  );
+  if (fertig != true) {
+    await sms.aufnahmeVerwerfen();
+    return null;
+  }
+  final a = await sms.aufnahmeBeenden();
+  if (a == null && context.mounted) zeigeMeldung(context, 'Die Aufnahme ist leer.');
+  return a;
+}
+
+class _AufnahmeFenster extends StatefulWidget {
+  const _AufnahmeFenster({required this.sms, required this.start});
+  final SmsDienst sms;
+  final DateTime start;
+  @override
+  State<_AufnahmeFenster> createState() => _AufnahmeFensterState();
+}
+
+class _AufnahmeFensterState extends State<_AufnahmeFenster> {
+  late final Timer _uhr;
+  StreamSubscription<void>? _voll;
+  var _istVoll = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _uhr = Timer.periodic(const Duration(milliseconds: 500), (_) {
+      if (mounted && !_istVoll) setState(() {});
+    });
+    _voll = widget.sms.aufnahmeVoll.listen((_) {
+      if (mounted) setState(() => _istVoll = true);
+    });
+  }
+
+  @override
+  void dispose() {
+    _uhr.cancel();
+    unawaited(_voll?.cancel());
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final d = DateTime.now().difference(widget.start);
+    final zeit = '${d.inMinutes}:${(d.inSeconds % 60).toString().padLeft(2, '0')}';
+    return AlertDialog(
+      title: const Text('Sprachnachricht'),
+      content: Row(children: [
+        Icon(_istVoll ? Icons.mic_off : Icons.mic, color: _istVoll ? null : Theme.of(context).colorScheme.error),
+        const SizedBox(width: 12),
+        Expanded(child: Text(_istVoll ? 'MMS-Grösse erreicht, Aufnahme beendet.' : 'Aufnahme läuft $zeit')),
+      ]),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Verwerfen')),
+        FilledButton(key: const Key('aufnahme-fertig'), onPressed: () => Navigator.pop(context, true), child: const Text('Anhängen')),
+      ],
+    );
+  }
+}
+
+/// Kontakt fuer die vCard waehlen (Kontakte von Android, mit Suche).
+Future<SmsKontakt?> kontaktWaehlen(BuildContext context, SmsDienst sms) async {
+  List<SmsKontakt> l;
+  try {
+    l = await sms.kontakte();
+  } catch (_) {
+    l = const [];
+  }
+  if (!context.mounted) return null;
+  if (l.isEmpty) {
+    zeigeMeldung(context, 'Keine Kontakte (oder kein Zugriff darauf).');
+    return null;
+  }
+  final q = ValueNotifier('');
+  final w = await showDialog<SmsKontakt>(
+    context: context,
+    builder: (c) => AlertDialog(
+      title: const Text('Kontakt senden'),
+      content: SizedBox(
+        width: 420,
+        height: 480,
+        child: Column(children: [
+          TextField(
+            autofocus: true,
+            decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'Name oder Nummer', isDense: true),
+            onChanged: (t) => q.value = t.trim().toLowerCase(),
+          ),
+          Expanded(
+            child: ValueListenableBuilder<String>(
+              valueListenable: q,
+              builder: (c, s, _) {
+                final t = [for (final k in l) if (s.isEmpty || k.name.toLowerCase().contains(s) || k.nummern.any((n) => n.contains(s))) k];
+                return ListView.builder(
+                  itemCount: t.length,
+                  itemBuilder: (c, i) => ListTile(
+                    leading: SmsBild(titel: t[i].name, sms: sms, nummer: t[i].nummern.firstOrNull),
+                    title: Text(t[i].name),
+                    subtitle: Text(t[i].nummern.join(', ')),
+                    onTap: () => Navigator.pop(c, t[i]),
+                  ),
+                );
+              },
+            ),
+          ),
+        ]),
+      ),
+      actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('Abbrechen'))],
+    ),
+  );
+  q.dispose();
+  return w;
+}
+
 class _TagZeile extends StatelessWidget {
   const _TagZeile(this.z);
   final DateTime z;
@@ -337,15 +710,22 @@ class _TagZeile extends StatelessWidget {
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.symmetric(vertical: 8),
         child: Center(
-          child: Text('${z.day}.${z.month}.${z.year}', style: Theme.of(context).textTheme.labelSmall),
+          child: Text(Darstellung.aktuell.datum(z), style: Theme.of(context).textTheme.labelSmall),
         ),
       );
 }
 
-/// Bilder: bis zum Limit verkleinern (kleinere Kante, weniger Qualitaet); andere
-/// Dateien nur, wenn sie passen. null = zu gross.
-Future<SmsAnhangDaten?> mmsTauglich(DateiDaten d, int grenze) async {
+/// Bilder: bis zum Limit verkleinern (kleinere Kante, weniger Qualitaet);
+/// Videos mit [video] (Android neu kodiert, VideoVerkleinern.kt) als MP4;
+/// andere Dateien nur, wenn sie passen. null = zu gross.
+Future<SmsAnhangDaten?> mmsTauglich(DateiDaten d, int grenze, {Future<Uint8List?> Function(Uint8List bytes, int grenze)? video}) async {
   if (grenze < 0 || d.bytes.length <= grenze) return (name: d.name, typ: d.typ, bytes: d.bytes);
+  if (d.typ.startsWith('video/')) {
+    final b = video == null ? null : await video(d.bytes, grenze);
+    if (b == null || b.length > grenze) return null;
+    final punkt = d.name.lastIndexOf('.');
+    return (name: '${punkt > 0 ? d.name.substring(0, punkt) : d.name}.mp4', typ: 'video/mp4', bytes: b);
+  }
   if (!d.typ.startsWith('image/') || d.typ == 'image/gif') return null;
   for (final (kante, q) in const [(1600, 80), (1280, 75), (1024, 70), (800, 65), (640, 60), (480, 50), (320, 45)]) {
     final v = await bildVerkleinern(d, maxKante: kante, qualitaet: q);
@@ -370,8 +750,8 @@ Future<DateTime?> zeitWaehlen(BuildContext context, {DateTime? start}) async {
   return z;
 }
 
-String uhrzeit(DateTime z) => '${z.hour.toString().padLeft(2, '0')}:${z.minute.toString().padLeft(2, '0')}';
-String datumZeit(DateTime z) => '${z.day}.${z.month}.${z.year} ${uhrzeit(z)}';
+String uhrzeit(DateTime z) => Darstellung.aktuell.uhr(z);
+String datumZeit(DateTime z) => Darstellung.aktuell.datumZeit(z);
 
 /// Kopf des Gespraechs (breit: neben der Liste) mit dem Menue des Gespraechs.
 class SmsKopf extends StatelessWidget {
@@ -383,7 +763,7 @@ class SmsKopf extends StatelessWidget {
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.fromLTRB(12, 6, 4, 6),
         child: Row(children: [
-          SmsBild(titel: sms.titel(gespraech), gruppe: gespraech.istGruppe, radius: 18),
+          SmsBild(titel: sms.titel(gespraech), gruppe: gespraech.istGruppe, radius: 18, sms: sms, nummer: gespraech.adressen.firstOrNull),
           const SizedBox(width: 10),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -398,12 +778,15 @@ class SmsKopf extends StatelessWidget {
       );
 }
 
-/// Rundes Bild eines SMS-Gespraechs (Initialen oder Gruppe).
+/// Rundes Bild eines SMS-Gespraechs: Kontaktfoto (mit [sms] und [nummer],
+/// Baustein RundBild aus bilder.dart), sonst Initialen; Gruppen ein Symbol.
 class SmsBild extends StatelessWidget {
-  const SmsBild({super.key, required this.titel, this.gruppe = false, this.radius = 22});
+  const SmsBild({super.key, required this.titel, this.gruppe = false, this.radius = 22, this.sms, this.nummer});
   final String titel;
   final bool gruppe;
   final double radius;
+  final SmsDienst? sms;
+  final String? nummer;
 
   @override
   Widget build(BuildContext context) {
@@ -412,23 +795,52 @@ class SmsBild extends StatelessWidget {
       return CircleAvatar(radius: radius, backgroundColor: f.secondaryContainer, child: Icon(Icons.group_outlined, color: f.onSecondaryContainer));
     }
     final nur = RegExp(r'^[+\d\s\-()]+$').hasMatch(titel);
-    return CircleAvatar(
+    final ini = CircleAvatar(
       radius: radius,
       backgroundColor: farbeFuer(titel),
       child: nur ? const Icon(Icons.person_outline, color: Colors.white) : Text(initialen(titel), style: const TextStyle(color: Colors.white)),
+    );
+    final s = sms, nr = nummer;
+    if (s == null || nr == null || nr.isEmpty) return ini;
+    return FutureBuilder<Uint8List?>(
+      future: s.kontaktFoto(nr),
+      builder: (context, sn) {
+        final b = sn.data;
+        return b == null ? ini : RundBild(key: const Key('sms-kontaktfoto'), bild: MemoryImage(b), ersatz: ini, radius: radius);
+      },
     );
   }
 }
 
 /// Eine SMS/MMS in der Blase: Absender (Gruppe), Anhaenge, Text, Zeit, Status.
 class SmsBlase extends StatelessWidget {
-  const SmsBlase({super.key, required this.sms, required this.gespraech, required this.nachricht, required this.menue, this.spielt, this.abspielen});
+  const SmsBlase({
+    super.key,
+    required this.sms,
+    required this.gespraech,
+    required this.nachricht,
+    required this.menue,
+    this.spielt,
+    this.abspielen,
+    this.gewaehlt = false,
+    this.leuchten = false,
+    this.tippen,
+  });
   final SmsDienst sms;
   final SmsGespraech? gespraech;
   final SmsNachricht nachricht;
   final VoidCallback menue;
   final int? spielt;
   final void Function(int teil)? abspielen;
+
+  /// In der Mehrfachauswahl markiert.
+  final bool gewaehlt;
+
+  /// Kurz hervorgehoben (Sprung aus der Suche).
+  final bool leuchten;
+
+  /// Tipp waehrend der Mehrfachauswahl.
+  final VoidCallback? tippen;
 
   @override
   Widget build(BuildContext context) {
@@ -444,16 +856,16 @@ class SmsBlase extends StatelessWidget {
       final i = g.adressen.indexWhere((a) => gleicheNummer(a, n.adresse));
       absender = i >= 0 ? g.anzeige(i) : n.adresse;
     }
-    return Align(
+    final blase = Align(
       alignment: mein ? Alignment.centerRight : Alignment.centerLeft,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 560),
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 2),
           child: GestureDetector(
-            onLongPress: menue,
-            onSecondaryTap: menue,
-            onTap: n.fehlgeschlagen ? menue : null,
+            onLongPress: tippen ?? menue,
+            onSecondaryTap: tippen ?? menue,
+            onTap: tippen ?? (n.fehlgeschlagen ? menue : null),
             child: Material(
               color: grund,
               borderRadius: BorderRadius.circular(14),
@@ -465,6 +877,11 @@ class SmsBlase extends StatelessWidget {
                   for (final a in n.anhaenge)
                     SmsAnhangAnzeige(sms: sms, anhang: a, farbe: vorder, spielt: spielt == a.teil, abspielen: abspielen),
                   if (n.text.isNotEmpty) Text(n.text, style: tt.bodyMedium?.copyWith(color: vorder)),
+                  if (sms.fehlerText(n) case final grund?)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Text(grund, key: const Key('sms-sendefehler'), style: tt.labelSmall?.copyWith(color: vorder)),
+                    ),
                   const SizedBox(height: 2),
                   Row(mainAxisSize: MainAxisSize.min, children: [
                     if (n.mms) Text('MMS · ', style: tt.labelSmall?.copyWith(color: vorder.withValues(alpha: 0.6))),
@@ -480,6 +897,18 @@ class SmsBlase extends StatelessWidget {
           ),
         ),
       ),
+    );
+    if (!gewaehlt && !leuchten) return blase;
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 300),
+      decoration: BoxDecoration(
+        color: (gewaehlt ? f.primary : f.tertiary).withValues(alpha: gewaehlt ? 0.18 : 0.25),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(children: [
+        if (gewaehlt) Padding(padding: const EdgeInsets.only(left: 4), child: Icon(Icons.check_circle, size: 20, color: f.primary, semanticLabel: 'Ausgewählt')),
+        Expanded(child: blase),
+      ]),
     );
   }
 }
@@ -674,7 +1103,7 @@ Future<void> geplantMenue(BuildContext context, SmsDienst sms, GeplanteSms g) as
 
 /// Menue einer Nachricht: Kopieren, Text auswählen, Teilen, Weiterleiten,
 /// Speichern, Details, Erneut senden, Löschen (wie cab_thread des Forks).
-Future<void> nachrichtMenue(BuildContext context, SmsDienst sms, SmsGespraech? g, SmsNachricht n) async {
+Future<void> nachrichtMenue(BuildContext context, SmsDienst sms, SmsGespraech? g, SmsNachricht n, {VoidCallback? auswaehlen}) async {
   final w = await showModalBottomSheet<String>(
     context: context,
     builder: (c) => SafeArea(
@@ -688,6 +1117,8 @@ Future<void> nachrichtMenue(BuildContext context, SmsDienst sms, SmsGespraech? g
           ],
           ListTile(leading: const Icon(Icons.forward_outlined), title: const Text('Weiterleiten'), onTap: () => Navigator.pop(c, 'weiter')),
           if (n.anhaenge.isNotEmpty) ListTile(leading: const Icon(Icons.download_outlined), title: const Text('Anhang speichern'), onTap: () => Navigator.pop(c, 'speichern')),
+          if (auswaehlen != null)
+            ListTile(key: const Key('sms-menue-mehrere'), leading: const Icon(Icons.checklist), title: const Text('Auswählen'), onTap: () => Navigator.pop(c, 'mehrere')),
           ListTile(leading: const Icon(Icons.info_outline), title: const Text('Eigenschaften'), onTap: () => Navigator.pop(c, 'details')),
           ListTile(leading: const Icon(Icons.delete_outline), title: const Text('Löschen'), onTap: () => Navigator.pop(c, 'loeschen')),
         ]),
@@ -702,14 +1133,7 @@ Future<void> nachrichtMenue(BuildContext context, SmsDienst sms, SmsGespraech? g
       await Clipboard.setData(ClipboardData(text: n.text));
       if (context.mounted) zeigeMeldung(context, 'Kopiert.');
     case 'auswaehlen':
-      await showDialog<void>(
-        context: context,
-        builder: (c) => AlertDialog(
-          title: const Text('Text auswählen'),
-          content: SingleChildScrollView(child: SelectableText(n.text)),
-          actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('Schliessen'))],
-        ),
-      );
+      await textAuswaehlen(context, n.text);
     case 'teilen':
       await sms.teilenText(n.text);
     case 'weiter':
@@ -724,6 +1148,8 @@ Future<void> nachrichtMenue(BuildContext context, SmsDienst sms, SmsGespraech? g
         final b = await sms.teilLesen(a.teil);
         if (b != null && context.mounted) await dateiSpeichern(context, DateiDaten(name: a.name.isEmpty ? 'anhang' : a.name, bytes: b, typ: a.typ));
       }
+    case 'mehrere':
+      auswaehlen?.call();
     case 'details':
       await showDialog<void>(context: context, builder: (c) => NachrichtDetails(sms: sms, gespraech: g, nachricht: n));
     case 'loeschen':
@@ -752,6 +1178,7 @@ class NachrichtDetails extends StatelessWidget {
       if (!n.eingehend && n.zugestellt && n.gesendetAm != null) ('Zugestellt', datumZeit(n.gesendetAm!)),
       if (!n.eingehend)
         ('Status', n.fehlgeschlagen ? 'Nicht gesendet' : (n.unterwegs ? 'Wird gesendet' : (n.zugestellt ? 'Zugestellt' : 'Gesendet'))),
+      if (sms.fehlerText(n) case final grund?) ('Fehler', grund),
       if (sim != null) ('SIM', sim.anzeige),
       if (n.anhaenge.isNotEmpty) ('Anhänge', n.anhaenge.map((a) => a.name.isEmpty ? a.typ : a.name).join(', ')),
       if (!n.mms) ('Länge', '${n.text.length} Zeichen, ${smsLaenge(n.text).teile} SMS'),

@@ -94,8 +94,13 @@ dependencies {
     // Stufe 2: SMS/MMS. MMS senden/empfangen mit org.fossify:mmslib (Open Source,
     // Apache-2.0, ueber JitPack wie im Kotlin-Fork messages-rosenweg).
     implementation("org.fossify:mmslib:1.0.1")
+    // Videos fuer das MMS-Limit verkleinern (sms/VideoVerkleinern.kt): androidx.media3
+    // Transformer, Open Source (Apache-2.0); der Fork verkleinerte Videos nicht.
+    implementation("androidx.media3:media3-transformer:1.11.1")
+    implementation("androidx.media3:media3-effect:1.11.1")
+    implementation("androidx.media3:media3-common:1.11.1")
     // Meldungen im Nachrichtenstil, Direktantwort, Verknuepfungen
     implementation("androidx.core:core-ktx:1.13.1")
-    // TeilenPruefungTest (android/app/src/test)
+    // TeilenPruefungTest, SendeFehlerTest, XmlSicherungTest (android/app/src/test)
     testImplementation("junit:junit:4.13.2")
 }

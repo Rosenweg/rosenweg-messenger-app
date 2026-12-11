@@ -324,6 +324,27 @@ void main() {
     expect(d.speicher.gespraeche, isEmpty);
   });
 
+  test('Abmelden am geteilten Telefon (Selbst-Loeschen): zu, nichts mehr geschrieben, auch nicht beim Schliessen', () async {
+    bauen();
+    final ablage = d.speicher.ablage as SpeicherAblage;
+    await d.starten();
+    await warten();
+    expect(ablage.inhalt, isNotEmpty);
+    await d.lokalBeenden();
+    expect(d.stand, DienstStand.keinZugang);
+    expect(d.eigeneId, isNull);
+    expect(d.speicher.gespraeche, isEmpty);
+    expect(zugang.abgemeldet, isTrue);
+    // Kotlin loescht jetzt die Dateien; danach darf der Dienst nichts zurueckschreiben
+    ablage.inhalt.clear();
+    broker.vonAussen('group/bewohner/msg/x', jsonEncode({'id': 999, 'conversationId': 'bewohner', 'senderId': '12', 'text': 'spaet'}));
+    await d.neuVerbinden();
+    d.dispose();
+    await warten();
+    expect(ablage.inhalt, isEmpty);
+    bauen(); // fuer tearDown
+  });
+
   test('Tippen wird angezeigt und verschwindet', () async {
     bauen();
     await d.starten();

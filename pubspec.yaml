@@ -5,13 +5,17 @@ publish_to: 'none'
 # version: x.y.z+Baunummer. Ein Merge auf main mit einer NEUEN Version (Tag
 # vx.y.z gibt es noch nicht) baut alle Plattformen und veroeffentlicht sie
 # (GitHub-Release, /apps). Unveraenderte Version = nur CI, kein Release.
-version: 2.1.3+80
+version: 2.1.4+81
 
 environment:
   sdk: ^3.13.4
 
 dependencies:
   flutter:
+    sdk: flutter
+  # Sprache der App (Deutsch/Englisch) fuer Flutters eigene Texte; Teil des
+  # Flutter-SDK, schon ueber rosenweg_basis im Lock.
+  flutter_localizations:
     sdk: flutter
   cupertino_icons: ^1.0.8
   # Gemeinsame Basis der Rosenweg-Apps: Anmeldung (Karte, QR, Konto, still per
@@ -22,7 +26,7 @@ dependencies:
     git:
       url: https://github.com/Rosenweg/rosenweg-basis.git
       # fester Tag (Zustellweg, Rosenweg/rosenweg-basis#92); neue Basis = neuer Tag
-      ref: v0.15.0
+      ref: v0.17.0
   # Messenger (Stufe 1a): MQTT ueber WSS mit dem Messenger-JWT, REST am
   # message-store und der Website (Zugang), lokaler Speicher im App-Ordner.
   # Gleiche Versionen wie in rosenweg_basis (kein zusaetzliches Paket).
@@ -35,6 +39,11 @@ dependencies:
   pointycastle: ^4.0.0
   # Dateien in den Chat ziehen (Desktop/Web), wie die PWA; schon ueber die Basis im Lock.
   desktop_drop: ^0.8.4
+  # Nachricht teilen (Text): Teilen-Menue des Systems; schon ueber die Basis im Lock.
+  share_plus: ^13.3.1
+  # Bild aus der Zwischenablage einfuegen (wie die PWA): alle Plattformen,
+  # Apache-2.0, ohne weitere Pakete (web, path, uuid sind schon im Lock).
+  pasteboard: ^0.6.2
   firebase_core: ^5.2.0
   firebase_messaging: ^17.1.0
   flutter_local_notifications: ">=22.3.3 <23.0.0"
@@ -66,3 +75,10 @@ flutter:
   assets:
     - assets/logo/rosenweg-messenger-app-512.png
     - assets/logo/rosenweg-messenger-app-klein.png
+    # Standardlogos der Gruppen (wie pwa/icons/groups/ der PWA)
+    - assets/gruppen/
+    # Eigene Toene der offenen App (assets/toene/erzeugen.py, lib/plattform/toene.dart)
+    - assets/toene/neu.wav
+    - assets/toene/leise.wav
+    - assets/toene/alarm.wav
+    - assets/toene/ok.wav

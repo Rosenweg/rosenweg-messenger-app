@@ -6,7 +6,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TeilenPruefungTest {
-    private val paket = "ch.rosenweg4303.messenger"
+    private val paket = "ch.rosenweg4303.messages" // applicationId (namespace ist ch.rosenweg4303.messenger)
 
     @Test
     fun fileAbgelehnt() {

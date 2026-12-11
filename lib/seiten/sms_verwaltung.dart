@@ -18,7 +18,8 @@ import 'chats.dart';
 import 'sms_gespraech.dart';
 
 /// Seite mit Titelleiste (Handy) fuer ein SMS-Gespraech.
-Future<void> smsGespraechSeite(BuildContext context, SmsDienst sms, int threadId, {List<SmsAnhangDaten> anhaenge = const []}) =>
+/// [ziel]: zu dieser Nachricht springen (Suche).
+Future<void> smsGespraechSeite(BuildContext context, SmsDienst sms, int threadId, {List<SmsAnhangDaten> anhaenge = const [], String? ziel}) =>
     Navigator.of(context).push(MaterialPageRoute<void>(
       builder: (c) => ListenableBuilder(
         listenable: sms,
@@ -33,7 +34,7 @@ Future<void> smsGespraechSeite(BuildContext context, SmsDienst sms, int threadId
                 if (g != null) GespraechMenueKnopf(sms: sms, gespraech: g, imGespraech: true),
               ],
             ),
-            body: SmsGespraechsAnsicht(sms: sms, threadId: threadId, anhaenge: anhaenge, mitKopf: false),
+            body: SmsGespraechsAnsicht(sms: sms, threadId: threadId, anhaenge: anhaenge, mitKopf: false, ziel: ziel),
           );
         },
       ),
@@ -41,12 +42,27 @@ Future<void> smsGespraechSeite(BuildContext context, SmsDienst sms, int threadId
 
 /// Zeile eines SMS-Gespraechs in der gemeinsamen Liste.
 class SmsZeile extends StatelessWidget {
-  const SmsZeile({super.key, required this.sms, required this.gespraech, required this.gewaehlt, required this.onTap, this.papierkorb = false});
+  const SmsZeile({
+    super.key,
+    required this.sms,
+    required this.gespraech,
+    required this.gewaehlt,
+    required this.onTap,
+    this.papierkorb = false,
+    this.markiert,
+    this.auswaehlen,
+  });
   final SmsDienst sms;
   final SmsGespraech gespraech;
   final bool gewaehlt;
   final VoidCallback onTap;
   final bool papierkorb;
+
+  /// Mehrfachauswahl: null = aus, sonst ob diese Zeile markiert ist (Tipp schaltet um).
+  final bool? markiert;
+
+  /// Mehrfachauswahl mit dieser Zeile beginnen (Eintrag "Auswählen" im Menue).
+  final VoidCallback? auswaehlen;
 
   @override
   Widget build(BuildContext context) {
@@ -54,13 +70,22 @@ class SmsZeile extends StatelessWidget {
     final f = Theme.of(context).colorScheme;
     final entwurf = sms.entwuerfe[g.id];
     final angeheftet = sms.angeheftet.contains(g.id);
-    final menue = papierkorb ? () => papierkorbMenue(context, sms, g) : () => gespraechMenue(context, sms, g);
+    final auswahl = markiert != null;
+    final menue = auswahl
+        ? onTap
+        : papierkorb
+            ? () => papierkorbMenue(context, sms, g)
+            : () => gespraechMenue(context, sms, g, auswaehlen: auswaehlen);
+    final bild = SmsBild(titel: sms.titel(g), gruppe: g.istGruppe, sms: sms, nummer: g.istGruppe ? null : g.adressen.firstOrNull);
     return GestureDetector(
       onSecondaryTap: menue,
       child: ListTile(
-        selected: gewaehlt,
+        key: ValueKey('sms-zeile-${g.id}'),
+        selected: gewaehlt || markiert == true,
         selectedTileColor: f.secondaryContainer.withValues(alpha: 0.5),
-        leading: SmsBild(titel: sms.titel(g), gruppe: g.istGruppe),
+        leading: markiert == true
+            ? CircleAvatar(radius: 22, backgroundColor: f.primary, child: Icon(Icons.check, color: f.onPrimary, semanticLabel: 'Ausgewählt'))
+            : bild,
         title: Row(children: [
           Expanded(
             child: Text(sms.titel(g),
@@ -85,6 +110,93 @@ class SmsZeile extends StatelessWidget {
   }
 }
 
+/// Leiste der Mehrfachauswahl in der Liste (cab_conversations des Forks):
+/// Alle auswählen, gelesen/ungelesen, anheften/lösen, archivieren, sperren,
+/// löschen – jeweils für alle markierten SMS-Gespräche.
+class SmsListenAuswahlLeiste extends StatelessWidget {
+  const SmsListenAuswahlLeiste({super.key, required this.sms, required this.auswahl, required this.alle, required this.fertig, required this.geaendert});
+  final SmsDienst sms;
+  final Set<int> auswahl;
+  final List<int> alle;
+  final VoidCallback fertig;
+  final VoidCallback geaendert;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = [for (final id in auswahl) ?sms.gespraech(id)];
+    final alleAngeheftet = l.every((g) => sms.angeheftet.contains(g.id));
+    final ungelesen = l.any((g) => g.ungelesen > 0);
+    final einzeln = [for (final g in l) if (!g.istGruppe) g.adressen.first];
+    return Material(
+      color: Theme.of(context).colorScheme.secondaryContainer,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+        child: Row(children: [
+          IconButton(tooltip: 'Auswahl beenden', onPressed: fertig, icon: const Icon(Icons.close)),
+          Expanded(child: Text('${auswahl.length} ausgewählt', key: const Key('sms-liste-auswahl-zahl'), style: Theme.of(context).textTheme.titleMedium)),
+          if (auswahl.length < alle.length)
+            IconButton(
+              tooltip: 'Alle auswählen',
+              onPressed: () {
+                auswahl.addAll(alle);
+                geaendert();
+              },
+              icon: const Icon(Icons.select_all),
+            ),
+          IconButton(
+            tooltip: ungelesen ? 'Als gelesen markieren' : 'Als ungelesen markieren',
+            onPressed: () async {
+              for (final g in l) {
+                await sms.gelesen(g.id, ja: ungelesen);
+              }
+              fertig();
+            },
+            icon: Icon(ungelesen ? Icons.mark_email_read_outlined : Icons.mark_email_unread_outlined),
+          ),
+          IconButton(
+            tooltip: alleAngeheftet ? 'Lösen' : 'Anheften',
+            onPressed: () async {
+              await sms.anheften(auswahl, !alleAngeheftet);
+              fertig();
+            },
+            icon: Icon(alleAngeheftet ? Icons.push_pin_outlined : Icons.push_pin),
+          ),
+          PopupMenuButton<String>(
+            key: const Key('sms-liste-auswahl-mehr'),
+            tooltip: 'Mehr',
+            onSelected: (w) async {
+              switch (w) {
+                case 'archiv':
+                  await sms.archivieren(auswahl, true);
+                  fertig();
+                case 'sperren':
+                  if (await bestaetigen(context, '${einzeln.length} Nummern sperren?',
+                      text: 'SMS und MMS von diesen Nummern kommen nicht mehr an.', ja: 'Sperren')) {
+                    for (final nr in einzeln) {
+                      await sms.nummerSperren(nr);
+                    }
+                    fertig();
+                  }
+                case 'loeschen':
+                  if (await bestaetigen(context, '${auswahl.length} Gespräche löschen?',
+                      text: sms.einstellungen.papierkorb ? 'Alle Nachrichten kommen in den Papierkorb.' : 'Alle Nachrichten werden endgültig gelöscht.')) {
+                    await sms.gespraecheLoeschen(auswahl.toList());
+                    fertig();
+                  }
+              }
+            },
+            itemBuilder: (_) => [
+              const PopupMenuItem(value: 'archiv', child: ListTile(leading: Icon(Icons.archive_outlined), title: Text('Archivieren'))),
+              if (einzeln.isNotEmpty) const PopupMenuItem(value: 'sperren', child: ListTile(leading: Icon(Icons.block), title: Text('Nummern sperren'))),
+              const PopupMenuItem(value: 'loeschen', child: ListTile(leading: Icon(Icons.delete_outline), title: Text('Löschen'))),
+            ],
+          ),
+        ]),
+      ),
+    );
+  }
+}
+
 /// ⋮ mit dem Menue eines Gespraechs.
 class GespraechMenueKnopf extends StatelessWidget {
   const GespraechMenueKnopf({super.key, required this.sms, required this.gespraech, this.imGespraech = false});
@@ -100,7 +212,7 @@ class GespraechMenueKnopf extends StatelessWidget {
 }
 
 /// Menue eines Gespraechs (cab_conversations und menu_thread des Forks).
-Future<void> gespraechMenue(BuildContext context, SmsDienst sms, SmsGespraech g, {bool imGespraech = false}) async {
+Future<void> gespraechMenue(BuildContext context, SmsDienst sms, SmsGespraech g, {bool imGespraech = false, VoidCallback? auswaehlen}) async {
   final einzeln = !g.istGruppe;
   final nr = g.adressen.first;
   final archiviert = sms.archiv.contains(g.id);
@@ -112,6 +224,8 @@ Future<void> gespraechMenue(BuildContext context, SmsDienst sms, SmsGespraech g,
       child: SingleChildScrollView(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           ListTile(title: Text(sms.titel(g), style: Theme.of(c).textTheme.titleMedium), subtitle: Text(g.adressen.join(', '))),
+          if (auswaehlen != null)
+            ListTile(key: const Key('sms-gespraech-mehrere'), leading: const Icon(Icons.checklist), title: const Text('Auswählen'), onTap: () => Navigator.pop(c, 'mehrere')),
           if (!imGespraech)
             ListTile(
               leading: Icon(angeheftet ? Icons.push_pin_outlined : Icons.push_pin),
@@ -144,6 +258,8 @@ Future<void> gespraechMenue(BuildContext context, SmsDienst sms, SmsGespraech g,
   );
   if (!context.mounted || w == null) return;
   switch (w) {
+    case 'mehrere':
+      auswaehlen?.call();
     case 'anheften':
       await sms.anheften([g.id], !angeheftet);
     case 'gelesen':
@@ -233,7 +349,7 @@ class GespraechDetails extends StatelessWidget {
               ),
               for (var i = 0; i < g.adressen.length; i++)
                 ListTile(
-                  leading: SmsBild(titel: g.anzeige(i)),
+                  leading: SmsBild(titel: g.anzeige(i), sms: sms, nummer: g.adressen[i]),
                   title: Text(g.anzeige(i)),
                   subtitle: Text(g.adressen[i]),
                   trailing: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -303,6 +419,11 @@ class _NeueSmsSeiteState extends State<NeueSmsSeite> {
   void _dazu(String nr) {
     final n = nummerNormal(nr);
     if (n.isEmpty || _gewaehlt.any((x) => gleicheNummer(x, n))) return;
+    final fehler = ungueltigeNummer(n);
+    if (fehler != null) {
+      unawaited(ungueltigeNummerZeigen(context, fehler));
+      return;
+    }
     setState(() => _gewaehlt.add(n));
     _suche.clear();
   }
@@ -384,7 +505,7 @@ class _NeueSmsSeiteState extends State<NeueSmsSeite> {
                       itemBuilder: (context, i) {
                         final x = treffer[i];
                         return ListTile(
-                          leading: SmsBild(titel: x.name),
+                          leading: SmsBild(titel: x.name, sms: widget.sms, nummer: x.nummern.firstOrNull),
                           title: Text(x.name),
                           subtitle: Text(x.nummern.join(', ')),
                           onTap: () async {
@@ -617,6 +738,30 @@ class _SmsGesperrtSeiteState extends State<SmsGesperrtSeite> {
     await dateiSpeichern(context, DateiDaten(name: 'gesperrte-stichwoerter.txt', bytes: utf8.encode(s.stichwoerterExport()), typ: 'text/plain'));
   }
 
+  /// Gesperrte Nummern einlesen (Textdatei, mit Komma oder je Zeile, wie der Export des Forks).
+  Future<void> _nummernImportieren() async {
+    final l = await dateienWaehlen(context, titel: 'Gesperrte Nummern (Textdatei)');
+    if (l.isEmpty) return;
+    final n = await s.nummernImport(utf8.decode(l.first.bytes, allowMalformed: true));
+    if (!mounted) return;
+    setState(() => _nummern = s.gesperrteNummern());
+    zeigeMeldung(context, '$n Nummern gesperrt.');
+  }
+
+  Future<void> _nummernExportieren() async {
+    final t = await s.nummernExport();
+    if (!mounted) return;
+    await dateiSpeichern(context, DateiDaten(name: 'gesperrte-nummern.txt', bytes: utf8.encode(t), typ: 'text/plain'));
+  }
+
+  Future<void> _nummerDazu() async {
+    final n = await _eingabe('Nummer sperren', '+41 79 …');
+    if (n != null) {
+      await s.nummerSperren(nummerNormal(n));
+      setState(() => _nummern = s.gesperrteNummern());
+    }
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
         listenable: s,
@@ -632,16 +777,23 @@ class _SmsGesperrtSeiteState extends State<SmsGesperrtSeite> {
             ListTile(
               title: Text('Gesperrte Nummern', style: Theme.of(context).textTheme.titleSmall),
               subtitle: const Text('Gilt für das ganze Telefon (auch Anrufe).'),
-              trailing: IconButton(
-                tooltip: 'Nummer sperren',
-                icon: const Icon(Icons.add),
-                onPressed: () async {
-                  final n = await _eingabe('Nummer sperren', '+41 79 …');
-                  if (n != null) {
-                    await s.nummerSperren(nummerNormal(n));
-                    setState(() => _nummern = s.gesperrteNummern());
+              trailing: PopupMenuButton<String>(
+                key: const Key('sms-nummern-menue'),
+                onSelected: (w) async {
+                  switch (w) {
+                    case 'neu':
+                      await _nummerDazu();
+                    case 'import':
+                      await _nummernImportieren();
+                    case 'export':
+                      await _nummernExportieren();
                   }
                 },
+                itemBuilder: (_) => const [
+                  PopupMenuItem(value: 'neu', child: Text('Nummer sperren')),
+                  PopupMenuItem(value: 'import', child: Text('Importieren …')),
+                  PopupMenuItem(value: 'export', child: Text('Exportieren …')),
+                ],
               ),
             ),
             FutureBuilder<List<String>>(
@@ -779,11 +931,12 @@ class _SmsSucheSeiteState extends State<SmsSucheSeite> {
             Builder(builder: (context) {
               final g = widget.sms.gespraech(n.threadId);
               return ListTile(
-                leading: SmsBild(titel: g == null ? n.adresse : widget.sms.titel(g), gruppe: g?.istGruppe ?? false),
+                leading: SmsBild(titel: g == null ? n.adresse : widget.sms.titel(g), gruppe: g?.istGruppe ?? false, sms: widget.sms, nummer: n.adresse),
                 title: Text(g == null ? n.adresse : widget.sms.titel(g), maxLines: 1, overflow: TextOverflow.ellipsis),
                 subtitle: Text(n.text, maxLines: 2, overflow: TextOverflow.ellipsis),
                 trailing: Text(zeitKurz(n.datum), style: Theme.of(context).textTheme.labelSmall),
-                onTap: () => smsGespraechSeite(context, widget.sms, n.threadId),
+                // springt zur Nachricht (wie die Suche der Rosenweg-Chats)
+                onTap: () => smsGespraechSeite(context, widget.sms, n.threadId, ziel: n.schluessel),
               );
             }),
         ]),
@@ -805,12 +958,12 @@ Future<void> smsExportieren(BuildContext context, SmsDienst sms) async {
 }
 
 Future<void> smsImportieren(BuildContext context, SmsDienst sms) async {
-  final l = await dateienWaehlen(context, titel: 'Nachrichten (JSON, wie Fossify Messages)');
+  final l = await dateienWaehlen(context, titel: 'Nachrichten (JSON wie Fossify Messages oder XML wie SMS Backup & Restore)');
   if (l.isEmpty || !context.mounted) return;
   final art = await _artWaehlen(context, 'SMS importieren');
   if (art == null) return;
   try {
-    final n = await sms.importieren(utf8.decode(l.first.bytes), sms: art.$1, mms: art.$2);
+    final n = await sms.importieren(utf8.decode(l.first.bytes, allowMalformed: true), sms: art.$1, mms: art.$2);
     if (context.mounted) zeigeMeldung(context, '$n Nachrichten eingelesen.');
   } catch (e) {
     if (context.mounted) zeigeMeldung(context, 'Import fehlgeschlagen: $e', fehler: true);
@@ -903,7 +1056,7 @@ Widget smsEinstellungen(SmsDienst sms) => ListenableBuilder(
             schalter('gruppenMms', 'Gruppen-MMS', e.gruppenMms, 'An mehrere Empfänger als eine Gruppen-MMS (sonst einzelne SMS).'),
             EinstellungsAuswahl<int>(
               titel: 'MMS-Grösse',
-              untertitel: 'Bilder werden bis zu dieser Grösse verkleinert.',
+              untertitel: 'Bilder und Videos werden bis zu dieser Grösse verkleinert.',
               wert: e.mmsGrenze,
               optionen: mmsGrenzen,
               onChanged: (v) => sms.einstellungSetzen('mmsGrenze', v),

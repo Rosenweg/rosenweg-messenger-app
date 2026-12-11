@@ -14,6 +14,7 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
 import ch.rosenweg4303.basis.Zustellweg
+import ch.rosenweg4303.messenger.meldung.MeldungKanal
 import ch.rosenweg4303.messenger.notfall.NotfallKanal
 import io.flutter.FlutterInjector
 import io.flutter.embedding.engine.FlutterEngine
@@ -46,6 +47,7 @@ class MessengerDienst : Service() {
         @Volatile var uiSichtbar = false
         private var engine: FlutterEngine? = null
         private var notfall: MethodChannel? = null
+        private var meldungKanal: MethodChannel? = null
 
         fun einstellungen(ctx: Context): SharedPreferences =
             ctx.getSharedPreferences("messenger_dienst", Context.MODE_PRIVATE)
@@ -118,6 +120,8 @@ class MessengerDienst : Service() {
             }
             // Notfall-Alarm (notfall/NotfallKanal.kt); der Dienst-Isolate meldet "bereit"
             notfall = NotfallKanal.anmelden(this, e.dartExecutor.binaryMessenger)
+            // Rosenweg-Meldungen mit Knoepfen (meldung/MeldungKanal.kt); der Dienst-Isolate meldet "bereit"
+            meldungKanal = MeldungKanal.anmelden(this, e.dartExecutor.binaryMessenger)
             e.dartExecutor.executeDartEntrypoint(
                 DartExecutor.DartEntrypoint(lader.findAppBundlePath(), "messengerHintergrund")
             )
@@ -130,6 +134,8 @@ class MessengerDienst : Service() {
     override fun onDestroy() {
         NotfallKanal.abmelden(notfall)
         notfall = null
+        MeldungKanal.abmelden(meldungKanal)
+        meldungKanal = null
         engine?.destroy()
         engine = null
         try {
