@@ -246,32 +246,193 @@ Papierkorb (Wiederherstellen, Leeren, nach 30 Tagen weg), Nummern sperren
 (Sperrliste von Android), unbekannte Nummern sperren, Stichwörter sperren
 (Import/Export als Textdatei), geplante Nachrichten, Entwürfe, Zeichenzähler,
 einfache Zeichen, Enter sendet, Zustellberichte, lange Nachricht als MMS,
-Gruppen-MMS, MMS-Grösse mit Bildverkleinerung, Sichtbarkeit auf dem
+Gruppen-MMS, MMS-Grösse mit Bild- und Videoverkleinerung, Sichtbarkeit auf dem
 Sperrbildschirm, Umbenennen, Details/Eigenschaften, Text auswählen, Kopieren,
 Weiterleiten, Teilen, Anhang speichern, gelesen/ungelesen, Nummer wählen und
 kopieren, zum Kontakt hinzufügen, vCard ansehen, Sprachnachricht abspielen,
-Suche, Export/Import von SMS und MMS (JSON wie Fossify Messages),
+Suche, Export/Import von SMS und MMS (JSON wie Fossify Messages, Import auch XML),
 Verknüpfungen, eigene Benachrichtigung je Gespräch, Personen verwalten,
 erneut senden, Meldung „nicht gesendet“.
 
+### Seit Issue #15, Punkt 7 (Entscheid Stefan 10.12.2026)
+
+| Funktion | Kotlin | Dart |
+|---|---|---|
+| Mehrfachauswahl im Gespräch (Auswählen im Nachrichtenmenü, Alle auswählen, Kopieren, Teilen, Anhänge speichern, Löschen) | – | `SmsAuswahlLeiste` in `sms_gespraech.dart` |
+| Mehrfachauswahl in der Liste (Auswählen im Gesprächsmenü, Alle auswählen, gelesen/ungelesen, anheften/lösen, archivieren, Nummern sperren, löschen) | – | `SmsListenAuswahlLeiste` in `sms_verwaltung.dart`, `GespraechsListe` |
+| Gesperrte Nummern importieren/exportieren (Textdatei, mit Komma wie der Fork; Import nimmt auch Zeilen/Strichpunkt) | – | `SmsDienst.nummernImport/nummernExport`, `nummernAus` |
+| Import aus XML (SMS Backup & Restore, SMS **und** MMS; SAX, ohne externe Entitäten) | `XmlSicherung` → gleiches Einlesen wie JSON | `smsImportieren` |
+| Sprachnachricht aufnehmen (AMR-NB/3GPP, `audio/3gpp`, stoppt an der MMS-Grenze; `RECORD_AUDIO` nur im Haupt-Manifest, Play-Manifest entfernt es) | `Aufnahme` (MediaRecorder) | `sprachnachrichtAufnehmen` |
+| Kontakt als vCard 3.0 senden | – | `kontaktWaehlen`, `vcardSchreiben` |
+| Videos für das MMS-Limit verkleinern (H.264/AAC in MP4, Höhe 480→144, Bitrate aus Grenze und Länge) | `VideoVerkleinern` (androidx.media3 Transformer, Apache-2.0) | `mmsTauglich(video:)` |
+| Kontaktfotos in Liste, Kopf, Personen, Suche und Meldung | `SmsLeser.foto`, `SmsMeldungen` (Person-Icon, grosses Bild) | `SmsBild` mit `RundBild` aus `bilder.dart` |
+| Suche springt zur Nachricht (lädt ältere nach, leuchtet kurz) | – | `SmsGespraechsAnsicht(ziel:)`, `SmsDienst.nachrichtenBis` |
+| Ausführliche Fehlertexte beim Senden („… (S4/38)“, „… (M4/500)“) in Blase, Eigenschaften und Meldung | `SendeFehler`, Zusatz `sendefehler` | `SmsDienst.fehlerText` |
+| Nach der Direktantwort bleibt die Meldung mit der Antwort stehen | `SmsMeldungen.antwortZeigen` | – |
+| Erster Gruppenversand: Gruppen-MMS oder einzeln (danach Schalter in den Einstellungen) | – | `gruppenAbfrage`, `SmsEinstellungen.gruppenMmsEntschieden` |
+| Hinweis bei ungültiger Nummer (Kurznummer mit Buchstaben, zu kurz) | – | `ungueltigeNummer`, `ungueltigeNummerZeigen` |
+
+Tests: `test/sms_rest_test.dart` (Fake-Kanal), Kotlin
+`SendeFehlerTest`, `XmlSicherungTest`, `VideoVerkleinernTest`.
+
 ### Fehlt noch (SMS)
 
-- Mehrfachauswahl (Gespräche und Nachrichten markieren, „Alle auswählen“);
-  die Aktionen gibt es je Gespräch bzw. Nachricht.
-- Gesperrte **Nummern** importieren/exportieren (Stichwörter gehen).
-- Import aus XML (SMS Backup & Restore); nur JSON.
-- Sprachnachricht aufnehmen und Kontakt (vCard) als Anhang senden.
-- Videos werden für das MMS-Limit nicht verkleinert (nur Bilder).
-- Kontaktfotos als Bild in Liste und Meldung (es gibt Initialen).
-- Suche öffnet das Gespräch, springt aber nicht zur Nachricht.
-- Ausführliche Fehlertexte beim Senden (SendingErrors.kt); es kommt ein
-  allgemeiner Hinweis.
-- Nach einer Direktantwort verschwindet die Meldung (im Fork bleibt sie mit
-  der Antwort stehen).
 - Kein lokaler Spiegel der SMS (Room im Fork): sehr grosse Posteingänge laden
-  die Liste langsamer.
+  die Liste langsamer. Bewusst nicht gebaut: ohne Messung auf einem geteilten
+  Telefon nicht nötig und nicht klein machbar.
 - Noch nicht auf einem geteilten Telefon mit SIM ausprobiert (nur Build und
-  Tests mit Fake-Kanal).
+  Tests mit Fake-Kanal) – besonders Aufnahme, Videoverkleinern, Fehlertexte
+  und die stehenbleibende Meldung nach der Direktantwort.
+
+## Gruppen-Info und Kontakt
+
+Tipp auf den Kopf eines Chats (`_Kopf` in `lib/seiten/gespraech.dart`) öffnet
+`lib/seiten/gruppen_info.dart` (Issue #15, Punkt 1, Entscheid Stefan 10.12.2026),
+wie `openGroupInfo`/`openContactInfo` der PWA:
+
+| PWA / Server | App |
+|---|---|
+| `GET /api/conversations/:id/members` → `{members:[{userId, role}]}` | `StoreApi.mitglieder`, `Mitglied` |
+| `PATCH /api/conversations/:id {title}` / `{avatar}` (data:-URL ≤ 400 000 Zeichen, `null` = weg) | `umbenennen`, `gruppenBildSetzen` |
+| `POST …/members {userIds}`, `DELETE …/members/:userId` | `mitgliederHinzufuegen`, `mitgliedEntfernen` |
+| `POST …/members/:userId/role {role}` (`admin`/`member`/`readonly`) | `rolleSetzen` |
+
+- **Gruppe:** Bild, Titel, Mitgliederzahl, Mitglieder mit Rolle (Admin, Mitglied,
+  Nur-Lesen; eigene Person „(du)“). Verwalten darf, wer in der Gruppe `admin` ist
+  oder Admin des Servers (`isConvAdmin`): Personen aus `/api/directory`
+  hinzufügen, entfernen (mit Bestätigung), Rolle ändern, umbenennen, Gruppenbild
+  (256 px über `fotoAufnehmen` der Basis) setzen oder entfernen. Danach lädt
+  `MessengerDienst` die Chatliste neu (Titel, Bild, Zahl im Kopf).
+- **Kanäle** (Ankündigungen, Notfall): nur lesend. Der Server erlaubt Admins die
+  Verwaltung zwar, führt Mitglieder und `publisher`/`member` aber bei jedem Token
+  aus den Rosenweg-Gruppen nach; Änderungen von Hand hielten nicht.
+- **Direktnachricht:** Kontakt mit Name, Rosenweg-Nr. (`stweg`), online/zuletzt
+  online und dem Hinweis Ende-zu-Ende verschlüsselt.
+- Die Attrappe bildet die Endpunkte samt Rechten nach (`AttrappeServer.mitgliedschaft`).
+
+## Bilder und geteilte Medien
+
+Issue #15, Punkte «Bilder» und «Geteilte Medien» (Entscheid Stefan 10.12.2026).
+
+- **Ein Baustein für alle Bilder:** `lib/seiten/bilder.dart` (über `chats.dart`
+  weitergereicht). `PersonenBild` zeigt das Bild aus dem Verzeichnis (data:-URL
+  oder http), sonst Initialen; lässt sich ein Bild nicht laden, ebenfalls
+  Initialen (wie `onerror` der PWA). `GespraechsBild`: DM = Bild der Person;
+  Gruppe/Kanal = eigenes Bild (`metadata.avatar`) vor Standard. Standard ist bei
+  Gruppen das Logo aus `assets/gruppen/` (aus `pwa/icons/groups/`):
+  `technik`, `ausschuss`, `stweg3`, `stweg6` nach Chat-ID, alle anderen
+  `rosenweg` (`groupLogoSrc` der PWA, `RosenwegAvatare.kt`). Notfall rot,
+  Ankündigungen Megafon wie bisher (PWA: 🚨/📢).
+- Verwendet in Chatliste, Kopf eines Chats, Personenwahl (neuer Chat, Mitglieder
+  hinzufügen), Gruppen-Info, Kontakt. Absender in Gruppen-Chats zeigen wie in
+  der PWA nur den Namen, kein Bild.
+- **Eigenes Profil:** Bild oben links in der Chatliste (`meAva` der PWA, Name als
+  Hinweis) und Abschnitt «Mein Profil» in den Einstellungen. Quelle ist der
+  eigene Eintrag in `/api/directory`, Name sonst aus dem Token; `rosenweg_basis`
+  bleibt unverändert.
+- **Medien und Dateien** (`lib/seiten/geteilte_medien.dart`, `renderSharedMedia`
+  der PWA, `zeigeMedien` der Kotlin-App): Abschnitt in Gruppen-Info und Kontakt
+  (Zahl, neueste Bilder) und eigene Seite mit Raster der Bilder und Liste der
+  Dateien, neueste zuerst, je `mediaId` einmal. Quelle sind die Nachrichten auf
+  dem Gerät (DMs mit Schlüssel, nur lokal); «Ältere Nachrichten durchsuchen»
+  lädt weitere Seiten wie im Chat. Tipp: Bild gross, Datei öffnen (`medien.dart`).
+- Attrappe: Gruppe «Technik» mit zwei Bildern und einem PDF, Profilbilder als
+  gezeichnete Umrisse (`lib/messenger/attrappe_bilder.dart`, keine echten Personen).
+
+## Chats und Nachrichten
+
+Issue #15, Punkt 4 (Entscheid Stefan 10.12.2026: alle Lücken zu PWA und
+Kotlin-App schliessen).
+
+- **Suche im Chat:** Lupe im Kopf (PWA `#chat-search`). Durchsucht Text und
+  Dateinamen der geladenen Nachrichten auf dem Gerät (DMs sind entschlüsselt
+  nur hier lesbar), neuester Treffer zuerst, «2 / 7», ↑/↓ (Enter/Umschalt+Enter),
+  Fundstellen markiert, aktueller Treffer umrandet. Vor dem ältesten Treffer
+  lädt ↑ ältere Seiten nach und sucht dort weiter.
+- **Volltextsuche in der Chatliste:** das Suchfeld findet Chats (auch
+  archivierte) und ab 2 Zeichen Nachrichten aller Rosenweg-Chats in der lokalen
+  Ablage (`NachrichtenSpeicher.suchen`, wie die Suche der Kotlin-App über die
+  gespiegelten Nachrichten): Chat, Absender, Ausschnitt. Tipp setzt ein
+  Sprungziel (`MessengerDienst.springen`), die Chat-Ansicht holt es ab.
+- **Springen:** `GespraechsAnsicht._springen` lädt fehlende ältere Nachrichten
+  nach, scrollt schrittweise hin (die Liste baut nur Sichtbares) und lässt die
+  Blase kurz aufleuchten (PWA `scrollToOriginal`). Genutzt von Suche, Zitat-Tipp
+  und Volltexttreffern.
+- **Chatliste verwalten** (langes Drücken/Rechtsklick, `chat_verwaltung.dart`,
+  wie die SMS-Zeilen): Anheften (oben, Nadel), Archivieren (Zeile «Archiviert»,
+  eigene Ansicht; bleibt archiviert bei neuen Nachrichten), als (un)gelesen
+  markieren (Punkt bis zum Öffnen), **auf diesem Gerät löschen** (Kotlin
+  `RosenwegHooks.gespraechGeloescht`): Nachrichten weg, der Verlauf bis zu diesem
+  Zeitpunkt kommt nicht wieder, der Chat erscheint mit der nächsten Nachricht.
+  Der **Notfall-Kanal** lässt sich weder archivieren noch löschen
+  (`MessengerDienst.darfAusblenden`): dort kommen Alarme an, die niemand
+  übersehen darf.
+- **Entwürfe:** angefangener Text bleibt je Chat (gedämpft gespeichert, beim
+  Schliessen sicher), die Liste zeigt «Entwurf: …» (Kotlin `saveSmsDraft`).
+- **Nachrichtenmenü** zusätzlich: Text auswählen, Teilen (Anhang über
+  `dateiTeilen` der Basis, Text über share_plus; ohne Teilen-Menü in die
+  Zwischenablage), Anhang speichern, Details (gesendet, auf diesem Gerät
+  empfangen, bearbeitet, Status, zugestellt/gelesen «x von y», Namen nur aus
+  live eingetroffenen Bestätigungen), Auswählen, Für mich löschen. **Mehrfachauswahl:**
+  mehrere kopieren (`[Zeit] Name: Text`), Anhänge speichern, für mich löschen,
+  für alle löschen (wenn erlaubt).
+- **Nur auf diesem Gerät** liegt das alles im `index` (Abschnitt `lokal`:
+  `pin`, `archiv`, `ungelesen`, `entwurf`, `geleert`, `verborgen`); der Server
+  kennt es nicht, ein anderes Gerät hat seinen eigenen Stand.
+- **Bild aus der Zwischenablage:** Strg/Cmd+V im Eingabefeld sendet ein Bild
+  (PWA `dateiAusZwischenablage`), dazu «Bild aus der Zwischenablage» im
+  Anhang-Menü und auf Android Bilder direkt von der Tastatur
+  (`contentInsertionConfiguration`). Paket `pasteboard` (Apache-2.0, alle sechs
+  Plattformen).
+- **Verbindungsband:** ohne Verbindung «Keine Verbindung zum Rosenweg.» und
+  darunter «Wenn das Internet ausgefallen ist: Im WLAN **Rosenweg** geht der
+  Messenger trotzdem.» (nicht bei Ablehnung durch den Server). Bewusst nicht die
+  Frage der PWA «Bist du im WLAN Rosenweg?» (Entscheid Stefan 10.12.2026).
+- Attrappe: «Ankündigungen» mit langem Verlauf (mehr als eine Seite) und einem
+  Nachtrag, der die älteste Nachricht zitiert.
+
+## Darstellung und App-Sperre
+
+Issue #15, Punkt 6. Vorbild ist die Kotlin-App (Fossify Messages: Farben
+anpassen, Schriftgrösse, Datums-/Zeitformat, Sprache, App-Passwortschutz); die
+PWA folgt dem Browser und hat dafür nichts Eigenes. Abschnitte «Darstellung»
+und «App-Sperre» der Einstellungsseite (`lib/seiten/einstellungen_darstellung.dart`),
+Werte in `Darstellung` (`lib/seiten/darstellung.dart`, App-Speicher
+`einstellungen`, je Gerät).
+
+| Einstellung | Werte | Wirkung |
+|---|---|---|
+| Thema | wie das System (Standard), hell, dunkel, schwarz (OLED) | `themeMode` der MaterialApp; Farben bleiben `rosenwegThema` mit Gruppenfarbe |
+| Schriftgrösse | klein, normal, gross, sehr gross (×0,875 … ×1,3) | `TextScaler` der ganzen App, zusätzlich zur Systemgrösse |
+| Datumsformat | Standard `d.M.yyyy` (wie bisher) und die acht von Fossify | Chatliste (ohne Jahr), Tageszeilen, Details, geteilte Medien, SMS |
+| 24-Stunden-Format | an (Standard) / aus (2:05 PM) | alle Uhrzeiten |
+| Sprache | Deutsch (Standard), English, wie das Gerät | `locale` der MaterialApp (Flutters eigene Texte), Datum/Zeit, Sperrschirm; übrige Texte noch deutsch |
+
+Thema-Modus und Sprache legt die MaterialApp der Basis (`RosenwegRahmen`)
+fest. Darum startet der Messenger mit `messengerStarten`/`MessengerRahmen`
+(`lib/seiten/rahmen.dart`): dieselbe MaterialApp aus denselben Teilen der
+Basis, dazu `themeMode`, `locale` und die App-Sperre im `builder`. Sobald die
+Basis das anbietet, kann der eigene Rahmen weg.
+
+**App-Sperre** (`lib/seiten/app_sperre.dart`, wie Fossify `AppLockManager`):
+beim Start und nach mehr als 30 s im Hintergrund (wählbar: sofort, 30 s,
+1/5/15 min) liegt der Sperrschirm über allem. Die App darunter läuft weiter
+(Verbindung, Meldungen, Notfall-Alarm), ist aber unsichtbar, ohne Fokus und
+nicht bedienbar. Ein- und Ausschalten nur mit der bisherigen Sperre.
+
+- Android: «Fingerabdruck, Gesicht oder Geräte-PIN» über die Bildschirmsperre
+  des Geräts, ohne Zusatzpaket (`sperre/GeraeteSperre.kt`: `BiometricPrompt`
+  des Systems ab Android 10, darunter `KeyguardManager`). Ist am Gerät keine
+  Bildschirmsperre mehr eingerichtet (das ging nur mit der alten), fällt die
+  App-Sperre weg. Wahlweise auch hier die eigene PIN.
+- Computer, Browser, iOS: eigene PIN (4–12 Ziffern), gespeichert nur Salz und
+  PBKDF2-SHA256 (20 000 Runden, pointycastle). Begründung: läuft auf allen
+  Plattformen gleich und ohne Paket; Windows Hello/Touch ID gäbe es nur mit
+  `local_auth` (FragmentActivity auf Android, Linux und Web fehlen ganz), und
+  am Computer schützt meist schon die Sitzung des Betriebssystems.
+- Nach 5 falschen PINs 30 s warten. «PIN vergessen?» meldet ab (die
+  Nachrichten auf dem Gerät werden gelöscht), erst dann fällt die Sperre weg;
+  auf geteilten Telefonen nicht (Abmelden nur über Rosenweg Gerät).
 
 ## Lokale Ablage
 
@@ -302,5 +463,8 @@ Person (`userId`), wird sie geleert. Im Web bleibt alles nur im Speicher.
 - Web: keine Meldungen bei geschlossenem Tab (FCM-Web-Push fehlt).
 - Bilder aus der Zwischenablage einfügen (PWA: Einfügen) fehlt: dafür bräuchte es
   ein weiteres Paket (Zwischenablage mit Bildern).
+- Handy: Der Titel oben (AppBar der Detailseite aus `RosenwegMasterDetail`)
+  bleibt nach dem Umbenennen bis zum nächsten Öffnen der alte; `detailTitel`
+  der Basis ist ein fester Text. Liste und Kopf zeigen den neuen Namen sofort.
 - Die Geräteliste der PWA mit „Verlauf übertragen“ von Hand fehlt; der
   automatische Abgleich deckt denselben Weg ab.

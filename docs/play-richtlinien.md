@@ -19,6 +19,7 @@ vor dem Einreichen in der Play Console nochmals lesen – Google ändert sie.
 | ~~`USE_EXACT_ALARM`~~ | entfernt: Play erlaubt es nur Wecker- und Kalender-Apps | – |
 | `VIBRATE`, `WAKE_LOCK` | Vibration (Alarm), Bildschirm wecken | normale Berechtigungen |
 | `RECEIVE_BOOT_COMPLETED` | offener Alarm, Zustellweg, geplante SMS nach Neustart | normale Berechtigung |
+| `USE_BIOMETRIC` | App-Sperre mit Fingerabdruck/Gesicht (`BiometricPrompt` des Systems) | normale Berechtigung; ohne Bildschirmsperre am Gerät nur eigene PIN |
 | `FOREGROUND_SERVICE` + `FOREGROUND_SERVICE_SPECIAL_USE` | Dienst `MessengerDienst`: eigene Verbindung zum Broker | – |
 | `FOREGROUND_SERVICE_MEDIA_PLAYBACK` | Dienst `NotfallSirene`: hält den Prozess, solange die Sirene spielt (höchstens ~32 s je Alarm) | Start verboten → Sirene läuft ohne Dienst (kann eingefroren werden) |
 | ~~`FOREGROUND_SERVICE_REMOTE_MESSAGING`~~ | entfernt: der Typ ist laut Android für Weiterleiten zwischen Geräten („host local server to relay messages across devices“), nicht für eine eigene Verbindung | – |

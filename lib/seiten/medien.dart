@@ -9,6 +9,7 @@ import 'package:rosenweg_basis/rosenweg_basis.dart';
 
 import '../messenger/dienst.dart';
 import '../messenger/protokoll.dart';
+import 'nachricht_aktionen.dart' show zwischenablageBild;
 
 /// Groesse lesbar (wie `fmtSize` der PWA).
 String groesseKurz(Object? n) {
@@ -17,6 +18,9 @@ String groesseKurz(Object? n) {
   if (b < 1024 * 1024) return '${(b / 1024).toStringAsFixed(1)} KB';
   return '${(b / 1024 / 1024).toStringAsFixed(1)} MB';
 }
+
+/// Bild oder Datei? (`mtype` bzw. MIME-Typ)
+bool istBildMedien(Map<String, dynamic> m) => m['mtype'] == 'image' || '${m['mime']}'.startsWith('image/');
 
 DateiDaten _datei(Map<String, dynamic> m, Uint8List bytes) =>
     DateiDaten(name: '${m['filename'] ?? 'datei'}', bytes: bytes, typ: m['mime'] as String?);
@@ -28,7 +32,7 @@ class MedienAnzeige extends StatelessWidget {
   final Map<String, dynamic> medien;
   final Color farbe;
 
-  bool get istBild => medien['mtype'] == 'image' || '${medien['mime']}'.startsWith('image/');
+  bool get istBild => istBildMedien(medien);
 
   @override
   Widget build(BuildContext context) {
@@ -86,24 +90,32 @@ class MedienAnzeige extends StatelessWidget {
     );
   }
 
-  Future<DateiDaten?> _laden(BuildContext context) async {
-    try {
-      return _datei(medien, await dienst.medienLaden(medien));
-    } catch (e) {
-      if (context.mounted) zeigeMeldung(context, 'Datei nicht ladbar: $e', fehler: true);
-      return null;
-    }
-  }
+  Future<void> _oeffnen(BuildContext context) => medienOeffnen(context, dienst, medien);
 
-  Future<void> _oeffnen(BuildContext context) async {
-    final d = await _laden(context);
-    if (d != null && context.mounted) await dateiOeffnen(context, d);
-  }
+  Future<void> _speichern(BuildContext context) => medienSpeichern(context, dienst, medien);
+}
 
-  Future<void> _speichern(BuildContext context) async {
-    final d = await _laden(context);
-    if (d != null && context.mounted) await dateiSpeichern(context, d);
+Future<DateiDaten?> _laden(BuildContext context, MessengerDienst dienst, Map<String, dynamic> medien) async {
+  try {
+    return _datei(medien, await dienst.medienLaden(medien));
+  } catch (e) {
+    if (context.mounted) zeigeMeldung(context, 'Datei nicht ladbar: $e', fehler: true);
+    return null;
   }
+}
+
+/// Anhang oeffnen: Bild gross, sonst die Datei mit dem System oeffnen.
+Future<void> medienOeffnen(BuildContext context, MessengerDienst dienst, Map<String, dynamic> medien) async {
+  final d = await _laden(context, dienst, medien);
+  if (d == null || !context.mounted) return;
+  if (istBildMedien(medien)) return bildGross(context, medien, d.bytes);
+  await dateiOeffnen(context, d);
+}
+
+/// Anhang speichern.
+Future<void> medienSpeichern(BuildContext context, MessengerDienst dienst, Map<String, dynamic> medien) async {
+  final d = await _laden(context, dienst, medien);
+  if (d != null && context.mounted) await dateiSpeichern(context, d);
 }
 
 /// Bild gross mit Zoom, Speichern und Teilen.
@@ -150,6 +162,12 @@ Future<bool> anhangSenden(BuildContext context, MessengerDienst d, String convId
           ListTile(leading: const Icon(Icons.photo_camera_outlined), title: const Text('Foto aufnehmen'), onTap: () => Navigator.pop(c, 'foto')),
         ListTile(leading: const Icon(Icons.image_outlined), title: const Text('Bild wählen'), onTap: () => Navigator.pop(c, 'bild')),
         ListTile(leading: const Icon(Icons.attach_file), title: const Text('Datei wählen'), onTap: () => Navigator.pop(c, 'datei')),
+        ListTile(
+          key: const Key('anhang-zwischenablage'),
+          leading: const Icon(Icons.content_paste),
+          title: const Text('Bild aus der Zwischenablage'),
+          onTap: () => Navigator.pop(c, 'ablage'),
+        ),
       ]),
     ),
   );
@@ -157,6 +175,9 @@ Future<bool> anhangSenden(BuildContext context, MessengerDienst d, String convId
   DateiDaten? f;
   if (wahl == 'foto') {
     f = await fotoAufnehmen(context);
+  } else if (wahl == 'ablage') {
+    f = await zwischenablageBild();
+    if (f == null && context.mounted) zeigeMeldung(context, 'In der Zwischenablage liegt kein Bild.');
   } else {
     final l = await dateienWaehlen(context,
         arten: wahl == 'bild' ? const [DateiArt.bilder] : const [], hoechstens: MessengerDienst.medienHoechstens);

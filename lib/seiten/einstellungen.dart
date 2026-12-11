@@ -11,6 +11,7 @@ import '../messenger/erweiterungen.dart';
 import '../messenger/protokoll.dart';
 import '../plattform/android_dienst.dart';
 import '../plattform/notfall_android.dart';
+import 'bilder.dart';
 
 /// Einstellungen der App (im [AppSpeicher], nicht geheim).
 class MessengerEinstellungen extends ChangeNotifier {
@@ -99,6 +100,26 @@ class AppHinweise implements Hinweise {
 
 /// Abschnitte der App auf der Einstellungsseite der Basis.
 List<Widget> messengerEinstellungen(MessengerEinstellungen e, MessengerDienst d) => [
+      // eigenes Profil: Name und Bild aus dem Rosenweg-Verzeichnis (wie die anderen es sehen)
+      ListenableBuilder(
+        listenable: d,
+        builder: (_, _) {
+          final p = d.speicher.personen[d.eigeneId];
+          return EinstellungsAbschnitt(
+            titel: 'Mein Profil',
+            symbol: Icons.account_circle_outlined,
+            erklaerung: 'So sehen dich die anderen im Messenger. Name und Bild kommen aus dem Rosenweg-Verzeichnis.',
+            zeilen: [
+              ListTile(
+                key: const Key('mein-profil'),
+                leading: EigenesBild(dienst: d, radius: 28),
+                title: Text(eigenerName(d)),
+                subtitle: p?.stweg == null ? null : Text('Rosenweg ${p!.stweg}'),
+              ),
+            ],
+          );
+        },
+      ),
       ListenableBuilder(
         listenable: e,
         builder: (_, _) => EinstellungsAbschnitt(

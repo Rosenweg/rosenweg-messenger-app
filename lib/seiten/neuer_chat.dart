@@ -111,7 +111,7 @@ class _NeuerChatState extends State<_NeuerChat> {
   }
 
   Widget _zeile(Person p) {
-    final bild = CircleAvatar(backgroundColor: farbeFuer(p.anzeige), foregroundColor: Colors.white, child: Text(initialen(p.anzeige)));
+    final bild = PersonenBild(name: p.anzeige, avatar: p.avatar);
     final unter = p.stweg == null ? null : Text('Rosenweg ${p.stweg}');
     if (!_gruppe) {
       return ListTile(leading: bild, title: Text(p.anzeige), subtitle: unter, enabled: !_laeuft, onTap: () => _anlegen(p.id));

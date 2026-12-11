@@ -5,6 +5,7 @@ import 'package:rosenweg_basis/rosenweg_basis.dart' show zeigeMeldung;
 
 import '../messenger/dienst.dart';
 import '../messenger/e2e/dm.dart';
+import 'darstellung.dart';
 import 'einstellungen.dart';
 
 /// Zeigt Notfall (rot, nicht wegklickbar, bis „Verstanden“) und Ankuendigung
@@ -97,7 +98,7 @@ class _MeldungsWacheState extends State<MeldungsWache> {
           const Text('Nur bestätigen, wenn du dich gerade selbst auf einem neuen Gerät angemeldet hast.'),
           const SizedBox(height: 12),
           Text('Gerät: ${q.name}'),
-          if (z != null) Text('Zeit: ${z.hour.toString().padLeft(2, '0')}:${z.minute.toString().padLeft(2, '0')}'),
+          if (z != null) Text('Zeit: ${Darstellung.aktuell.uhr(z)}'),
           SelectableText('Schlüssel: ${q.fingerabdruck}', style: const TextStyle(fontFamily: 'monospace')),
         ]),
         actions: [

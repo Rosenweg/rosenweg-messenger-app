@@ -16,7 +16,9 @@ import '../plattform/tray_zaehler.dart';
 import '../sms/sms_dienst.dart';
 import '../sms/sms_plattform.dart';
 import 'chats.dart';
+import 'darstellung.dart';
 import 'einstellungen.dart';
+import 'einstellungen_darstellung.dart';
 import 'meldungen.dart';
 import 'sms_eingang.dart';
 import 'sms_verwaltung.dart';
@@ -173,7 +175,12 @@ class _HauptState extends State<Haupt> with WidgetsBindingObserver {
         titel: Text(app.name),
         logo: Padding(padding: const EdgeInsets.all(10), child: FarbLogo(sitzung: widget.sitzung, klein: true)),
         sitzung: widget.sitzung,
-        einstellungen: (_) => [...messengerEinstellungen(_e, _d), if (_sms.moeglich) smsEinstellungen(_sms)],
+        einstellungen: (_) => [
+          ...messengerEinstellungen(_e, _d),
+          // Darstellung und App-Sperre (Issue #15, Punkt 6)
+          ...darstellungsEinstellungen(Darstellung.aktuell),
+          if (_sms.moeglich) smsEinstellungen(_sms),
+        ],
         maxBreite: null,
         band: _baender(),
         inhalt: MeldungsWache(
@@ -217,6 +224,10 @@ class KrisenBand extends StatelessWidget {
 }
 
 /// Verbindung fehlt oder abgelehnt: Satz und „Neu verbinden“. Lesen geht weiter.
+/// Ohne Verbindung ein Hinweis fuer den Internetausfall: der Messenger laeuft
+/// dann im WLAN Rosenweg weiter (Server im Rosenweg). Bewusst keine Frage
+/// „Bist du im WLAN?“ wie die PWA – unterwegs ist das meist nicht die Ursache
+/// (Entscheid Stefan 10.12.2026).
 class VerbindungsBand extends StatelessWidget {
   const VerbindungsBand({super.key, required this.dienst});
   final MessengerDienst dienst;
@@ -233,8 +244,19 @@ class VerbindungsBand extends StatelessWidget {
           Icon(verbinde ? Icons.sync : Icons.wifi_off, size: 18, color: verbinde ? f.onSurfaceVariant : f.onErrorContainer),
           const SizedBox(width: 8),
           Expanded(
-            child: Text(verbindungsText(dienst),
-                style: TextStyle(color: verbinde ? f.onSurfaceVariant : f.onErrorContainer)),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+              Text(verbindungsText(dienst), style: TextStyle(color: verbinde ? f.onSurfaceVariant : f.onErrorContainer)),
+              if (dienst.stand == DienstStand.getrennt)
+                Text.rich(
+                  key: const Key('wlan-hinweis'),
+                  TextSpan(children: [
+                    const TextSpan(text: 'Wenn das Internet ausgefallen ist: Im WLAN '),
+                    const TextSpan(text: 'Rosenweg', style: TextStyle(fontWeight: FontWeight.w700)),
+                    const TextSpan(text: ' geht der Messenger trotzdem.'),
+                  ]),
+                  style: TextStyle(color: f.onErrorContainer, fontSize: 12.5),
+                ),
+            ]),
           ),
           if (!verbinde && dienst.stand != DienstStand.widerrufen)
             TextButton(onPressed: () => dienst.neuVerbinden(erzwingen: true), child: const Text('Neu verbinden')),

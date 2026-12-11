@@ -62,6 +62,26 @@ class SmsLeser(private val c: Context) {
         }
     }
 
+    /** Kontaktfoto (Vorschaubild) zu einer Nummer; null = keins oder keine Kontakte. */
+    fun foto(nummer: String): ByteArray? {
+        if (nummer.isBlank() || !darf(Manifest.permission.READ_CONTACTS)) return null
+        var u: String? = null
+        abfragen(
+            Uri.withAppendedPath(ContactsContract.PhoneLookup.CONTENT_FILTER_URI, Uri.encode(nummer)),
+            arrayOf(ContactsContract.PhoneLookup.PHOTO_THUMBNAIL_URI),
+        ) { if (u == null) u = it.s(ContactsContract.PhoneLookup.PHOTO_THUMBNAIL_URI) }
+        val q = u ?: return null
+        return try {
+            cr.openInputStream(Uri.parse(q))?.use { it.readBytes() }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /** Kontaktfoto als Bild fuer Meldungen. */
+    fun fotoBild(nummer: String): android.graphics.Bitmap? =
+        foto(nummer)?.let { b -> android.graphics.BitmapFactory.decodeByteArray(b, 0, b.size) }
+
     fun kontakte(): List<Map<String, Any?>> {
         if (!darf(Manifest.permission.READ_CONTACTS)) return emptyList()
         val m = LinkedHashMap<String, MutableList<String>>()
@@ -441,9 +461,23 @@ class SmsLeser(private val c: Context) {
         return a.toString()
     }
 
-    /** Gibt die Zahl der eingelesenen Nachrichten zurueck; doppelte (gleiche Zeit, Adresse, Text) bleiben weg. */
-    fun importieren(json: String, mitSms: Boolean, mitMms: Boolean): Int {
-        val a = JSONArray(json)
+    /**
+     * Gibt die Zahl der eingelesenen Nachrichten zurueck; doppelte (gleiche Zeit, Adresse, Text) bleiben weg.
+     * [inhalt]: JSON wie Fossify Messages oder XML wie "SMS Backup & Restore" ([XmlSicherung]).
+     */
+    fun importieren(inhalt: String, mitSms: Boolean, mitMms: Boolean): Int {
+        if (XmlSicherung.istXml(inhalt)) {
+            var n = 0
+            XmlSicherung.lesen(inhalt.reader(), mitSms, mitMms) { m ->
+                try {
+                    val o = JSONObject(m)
+                    if (if (m["backupType"] == "sms") smsEinlesen(o) else mmsEinlesen(o)) n++
+                } catch (_: Exception) {
+                }
+            }
+            return n
+        }
+        val a = JSONArray(inhalt)
         var n = 0
         for (i in 0 until a.length()) {
             val o = a.optJSONObject(i) ?: continue

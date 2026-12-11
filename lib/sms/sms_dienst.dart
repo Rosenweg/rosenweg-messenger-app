@@ -72,6 +72,10 @@ class SmsDienst extends ChangeNotifier {
   Map<int, int> simJeGespraech = {};
   Set<int> eigeneMeldung = {};
 
+  /// Ausfuehrlicher Grund je nicht gesendeter Nachricht ("s12"/"m7" → Text),
+  /// von Kotlin (SendeFehler.kt) geschrieben.
+  Map<String, String> sendefehler = {};
+
   /// Zaehlt jede Aenderung im SMS-Speicher (die offene Ansicht laedt dann neu).
   final aenderung = ValueNotifier<int>(0);
   final _fehler = StreamController<String>.broadcast();
@@ -80,6 +84,10 @@ class SmsDienst extends ChangeNotifier {
   Stream<SmsEingang> get eingaenge => _eingaenge.stream;
   final _abgespielt = StreamController<int>.broadcast();
   Stream<int> get abgespielt => _abgespielt.stream;
+
+  /// Die Aufnahme hat die MMS-Grenze erreicht und ist schon beendet.
+  final _aufnahmeVoll = StreamController<void>.broadcast();
+  Stream<void> get aufnahmeVoll => _aufnahmeVoll.stream;
 
   StreamSubscription<Map<Object?, Object?>>? _ab;
   Timer? _neu;
@@ -120,6 +128,11 @@ class SmsDienst extends ChangeNotifier {
         _neu = Timer(const Duration(milliseconds: 250), () => unawaited(neuLaden()));
         aenderung.value++;
       case 'fehler':
+        final k = e['schluessel'];
+        if (k is String && e['text'] is String) {
+          sendefehler[k] = e['text'] as String;
+          _melden();
+        }
         _fehler.add('${e['text'] ?? 'Fehler'}');
       case 'modus':
         unawaited(modusLaden());
@@ -127,6 +140,8 @@ class SmsDienst extends ChangeNotifier {
         unawaited(_eingangHolen());
       case 'abgespielt':
         _abgespielt.add(e['teil'] is int ? e['teil'] as int : 0);
+      case 'aufnahmeVoll':
+        _aufnahmeVoll.add(null);
     }
   }
 
@@ -224,6 +239,7 @@ class SmsDienst extends ChangeNotifier {
     stichwoerter = [for (final s in (j('stichwoerter') as List? ?? const [])) '$s'];
     geplant = [for (final g in (j('geplant') as List? ?? const [])) GeplanteSms.aus((g as Map).cast<String, dynamic>())];
     simJeGespraech = {for (final e in ((j('sim') as Map?) ?? const {}).entries) int.parse('${e.key}'): (e.value as num).toInt()};
+    sendefehler = {for (final e in ((j('sendefehler') as Map?) ?? const {}).entries) '${e.key}': '${e.value}'};
   }
 
   Future<void> _speichern(String k, Object? wert) => _r('zusatzSetzen', {'schluessel': k, 'json': wert == null ? null : jsonEncode(wert)});
@@ -284,6 +300,23 @@ class SmsDienst extends ChangeNotifier {
   }
 
   Future<Uint8List?> teilLesen(int teil) async => await _r('teilLesen', {'teil': teil}) as Uint8List?;
+
+  /// Grund, warum eine Nachricht nicht gesendet wurde (null = unbekannt).
+  String? fehlerText(SmsNachricht n) => n.fehlgeschlagen ? sendefehler[n.schluessel] : null;
+
+  /// Gesendete Nachrichten seit einem Zeitpunkt nachladen, bis [schluessel]
+  /// da ist (Sprung aus der Suche). null = nicht gefunden.
+  Future<List<SmsNachricht>?> nachrichtenBis(int threadId, String schluessel, {List<SmsNachricht>? schon, int seiten = 30}) async {
+    var l = schon ?? await nachrichten(threadId);
+    for (var i = 0; i < seiten && !l.any((n) => n.schluessel == schluessel); i++) {
+      if (l.isEmpty) return null;
+      final alt = await nachrichten(threadId, vor: l.first.datum);
+      final neu = [for (final n in alt) if (!l.any((x) => x.schluessel == n.schluessel)) n];
+      if (neu.isEmpty) return null;
+      l = [...neu, ...l];
+    }
+    return l.any((n) => n.schluessel == schluessel) ? l : null;
+  }
 
   /// Senden; gibt die Gespraechs-ID zurueck. [alt]: erneut senden (die alte faellt weg).
   Future<int> senden(List<String> adressen, String text, {int? sim, List<SmsAnhangDaten> anhaenge = const [], SmsNachricht? alt}) async {
@@ -452,6 +485,22 @@ class SmsDienst extends ChangeNotifier {
 
   String stichwoerterExport() => stichwoerter.join('\n');
 
+  /// Gesperrte Nummern als Text, mit Komma getrennt (wie der Export des Forks).
+  Future<String> nummernExport() async => (await gesperrteNummern()).join(',');
+
+  /// Nummern aus einer Datei sperren; gibt die Zahl der neuen zurueck.
+  Future<int> nummernImport(String text) async {
+    final schon = await gesperrteNummern();
+    var n = 0;
+    for (final nr in nummernAus(text)) {
+      if (schon.any((x) => gleicheNummer(x, nr))) continue;
+      await _r('sperren', {'nummer': nr, 'ja': true});
+      n++;
+    }
+    await neuLaden();
+    return n;
+  }
+
   Future<int> stichwoerterImport(String text) async {
     final neu = stichwoerterAus(text).where((s) => !stichwoerter.contains(s)).toList();
     await stichwoerterSetzen([...stichwoerter, ...neu]);
@@ -492,8 +541,48 @@ class SmsDienst extends ChangeNotifier {
 
   Future<List<SmsKontakt>> kontakte({bool neu = false}) async {
     if (_kontakte != null && !neu) return _kontakte!;
+    if (neu) _fotos.clear();
     final l = await _r('kontakte');
     return _kontakte = [for (final k in (l as List? ?? const [])) SmsKontakt.aus(k as Map<Object?, Object?>)];
+  }
+
+  final _fotos = <String, Future<Uint8List?>>{};
+
+  /// Kontaktfoto zu einer Nummer (gemerkt); null = keins.
+  Future<Uint8List?> kontaktFoto(String nummer) => _fotos.putIfAbsent(nummer, () async {
+        try {
+          final b = await _r('kontaktFoto', {'nummer': nummer});
+          return b is Uint8List && b.isNotEmpty ? b : null;
+        } catch (_) {
+          return null;
+        }
+      });
+
+  // --- Sprachnachricht, Video ---
+
+  /// Aufnahme starten (fragt nach dem Mikrofon); false = nicht erlaubt.
+  Future<bool> aufnahmeStarten() async =>
+      await _r('aufnahmeStarten', {'grenze': einstellungen.mmsGrenze}) == true;
+
+  /// Aufnahme beenden: die Sprachnachricht als Anhang (null = nichts aufgenommen).
+  Future<SmsAnhangDaten?> aufnahmeBeenden({DateTime? zeit}) async {
+    final b = await _r('aufnahmeBeenden');
+    if (b is! Uint8List || b.isEmpty) return null;
+    final z = zeit ?? _jetzt();
+    String zwei(int x) => x.toString().padLeft(2, '0');
+    return (name: 'sprachnachricht-${z.year}${zwei(z.month)}${zwei(z.day)}-${zwei(z.hour)}${zwei(z.minute)}${zwei(z.second)}.3gp', typ: 'audio/3gpp', bytes: b);
+  }
+
+  Future<void> aufnahmeVerwerfen() => _r('aufnahmeVerwerfen');
+
+  /// Video auf die MMS-Grenze verkleinern (Android neu kodiert); null = geht nicht.
+  Future<Uint8List?> videoVerkleinern(Uint8List bytes, int grenze) async {
+    try {
+      final b = await _r('videoVerkleinern', {'bytes': bytes, 'grenze': grenze});
+      return b is Uint8List && b.isNotEmpty && b.length <= grenze ? b : null;
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<List<SmsNachricht>> suchen(String q) async {
@@ -523,8 +612,10 @@ class SmsDienst extends ChangeNotifier {
 
   Future<String> exportieren({bool sms = true, bool mms = true}) async => '${await _r('exportieren', {'sms': sms, 'mms': mms})}';
 
-  Future<int> importieren(String json, {bool sms = true, bool mms = true}) async {
-    final n = await _r('importieren', {'json': json, 'sms': sms, 'mms': mms});
+  /// JSON (wie Fossify Messages) oder XML (wie SMS Backup & Restore); Kotlin
+  /// erkennt die Art am Anfang (XmlSicherung.kt).
+  Future<int> importieren(String inhalt, {bool sms = true, bool mms = true}) async {
+    final n = await _r('importieren', {'json': inhalt, 'sms': sms, 'mms': mms});
     await neuLaden();
     return n is num ? n.toInt() : 0;
   }
@@ -537,6 +628,7 @@ class SmsDienst extends ChangeNotifier {
     unawaited(_fehler.close());
     unawaited(_eingaenge.close());
     unawaited(_abgespielt.close());
+    unawaited(_aufnahmeVoll.close());
     aenderung.dispose();
     super.dispose();
   }

@@ -17,9 +17,11 @@ import 'plattform/notfall_android.dart';
 import 'plattform/notfall_hintergrund.dart';
 import 'plattform/system_hinweise.dart';
 import 'seiten/haupt.dart';
+import 'seiten/rahmen.dart';
 import 'seiten/vorfuehrung.dart';
 
-/// rosenwegStarten (rosenweg_basis): Logdatei, Fehlerfang, Anmeldung
+/// messengerStarten (lib/seiten/rahmen.dart, wie rosenwegStarten der Basis,
+/// dazu Darstellung und App-Sperre): Logdatei, Fehlerfang, Anmeldung
 /// (Anmeldeschirm mit Karte, QR, Konto; an Stationen still per Kerberos;
 /// auf geteilten Telefonen ueber Rosenweg Geraet) und der Updater
 /// (aus auf Rosenweg-Stationen, Android, iOS). Erst danach kommt [Haupt].
@@ -33,7 +35,8 @@ Future<void> main(List<String> args) async {
     await fcmEinrichten();
     await desktopEinrichten(args);
   }
-  rosenwegStarten(
+  // wie rosenwegStarten, dazu Darstellung (Thema, Schrift, Sprache) und App-Sperre
+  messengerStarten(
     appAngaben,
     (sitzung) => Haupt(sitzung: sitzung),
     sitzung: attrappe ? RosenwegSitzung(appAngaben, transport: Attrappe()) : null,

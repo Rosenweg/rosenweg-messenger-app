@@ -8,8 +8,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:rosenweg_basis/rosenweg_basis.dart' show ApiFehler, mqttThemaPasst;
+import 'package:rosenweg_basis/rosenweg_basis.dart' show ApiFehler, KeineBerechtigung, mqttThemaPasst;
 
+import 'attrappe_bilder.dart';
 import 'e2e/krypto.dart';
 
 import 'mqtt/transport.dart';
@@ -25,12 +26,14 @@ String attrappenJwt(Map<String, Object?> inhalt) {
 
 /// Der "Server": Gespraeche, Nachrichten, Bestaetigungen, Verzeichnis.
 class AttrappeServer {
-  AttrappeServer({this.ich = '7', this.antwortVerzoegerung = const Duration(seconds: 1)}) {
+  AttrappeServer({this.ich = '7', this.antwortVerzoegerung = const Duration(seconds: 1), this.istAdmin = false}) {
     final jetzt = DateTime.now();
     gespraeche.addAll([
-      {'id': 'notfall', 'kind': 'bcast', 'title': 'Notfall', 'topic_prefix': 'bcast/notfall', 'role': 'member', 'member_count': 40},
-      {'id': 'allgemein', 'kind': 'bcast', 'title': 'Ankündigungen', 'topic_prefix': 'bcast/allgemein', 'role': 'member', 'member_count': 40},
+      {'id': 'notfall', 'kind': 'bcast', 'title': 'Notfall', 'topic_prefix': 'bcast/notfall', 'role': 'member', 'member_count': 4},
+      {'id': 'allgemein', 'kind': 'bcast', 'title': 'Ankündigungen', 'topic_prefix': 'bcast/allgemein', 'role': 'member', 'member_count': 4},
       {'id': 'bewohner', 'kind': 'group', 'title': 'Bewohner', 'topic_prefix': 'group/bewohner', 'role': 'member', 'member_count': 4},
+      // eigene Gruppe mit Standardlogo (assets/gruppen/technik.png)
+      {'id': 'technik', 'kind': 'group', 'title': 'Technik', 'topic_prefix': 'group/technik', 'role': 'member', 'member_count': 3},
       {'id': 'grp-velokeller', 'kind': 'group', 'title': 'Velokeller', 'topic_prefix': 'group/grp-velokeller', 'role': 'admin', 'member_count': 3},
       {
         'id': 'dm-0123456789abcdef0123',
@@ -42,13 +45,46 @@ class AttrappeServer {
         'metadata': {'participants': [ich, '12']},
       },
     ]);
-    void n(String conv, String von, String text, Duration vor, {String? prio}) => _ablegen(conv, {
+    // Mitglieder je Gespraech (conversation_members), passend zu member_count
+    for (final k in ['notfall', 'allgemein']) {
+      mitgliedschaft[k] = {ich: 'member', '11': 'publisher', '12': 'member', '13': 'member'};
+    }
+    mitgliedschaft['bewohner'] = {ich: 'member', '11': 'admin', '12': 'member', '13': 'member'};
+    mitgliedschaft['grp-velokeller'] = {ich: 'admin', '13': 'member', '11': 'readonly'};
+    mitgliedschaft['technik'] = {ich: 'member', '11': 'admin', '13': 'member'};
+    mitgliedschaft['dm-0123456789abcdef0123'] = {ich: 'member', '12': 'member'};
+    Map<String, dynamic> n(String conv, String von, String? text, Duration vor,
+            {String? prio, Map<String, dynamic>? media, Map<String, dynamic>? antwort}) =>
+        _ablegen(conv, {
           'senderId': von,
           'clientMsgId': 'c_${jetzt.subtract(vor).millisecondsSinceEpoch}_attr${verlauf.length}',
           'ts': jetzt.subtract(vor).millisecondsSinceEpoch,
           'body': text,
           'priority': ?prio,
+          'media': ?media,
+          'replyTo': ?antwort,
         });
+    // geteilte Medien in «Technik» (Gruppen-Info → Medien und Dateien), erfunden
+    Map<String, dynamic> datei(String id, Uint8List bytes, String typ, String name) {
+      beispielMedien[id] = (bytes: bytes, verschluesselt: false, typ: typ);
+      return {'mediaId': id, 'mime': typ, 'filename': name, 'size': bytes.length, 'mtype': typ.startsWith('image/') ? 'image' : 'file'};
+    }
+
+    n('technik', '11', 'Abendstimmung vom Dach', const Duration(days: 3), media: datei('a1', attrappeBytes(attrappeBildLandschaft), 'image/png', 'abendstimmung.png'));
+    n('technik', '12', 'Die neue Hausordnung', const Duration(days: 2, hours: 3), media: datei('a2', attrappePdf, 'application/pdf', 'Hausordnung.pdf'));
+    n('technik', '13', null, const Duration(hours: 26), media: datei('a3', attrappeBytes(attrappeBildHaus), 'image/png', 'haus.png'));
+    n('technik', '13', 'Die Heizung läuft wieder.', const Duration(hours: 3));
+    // Ankuendigungen mit langem Verlauf (mehr als eine Seite): Suche im Chat
+    // mit Nachladen, Volltextsuche, Sprung zu einem alten Zitat
+    final schluessel = n('allgemein', '11', 'Der Kellerschlüssel liegt neu im Briefkasten von Haus 9.', const Duration(days: 60));
+    for (var i = 1; i <= 110; i++) {
+      n('allgemein', '11', 'Wochenhinweis $i: Kehricht am Dienstag, Papier am Donnerstag.', Duration(days: 59) - Duration(hours: 12 * i));
+    }
+    n('allgemein', '11', 'Nachtrag: Der Ersatzschlüssel hängt im Velokeller.', const Duration(days: 2, hours: 1), antwort: {
+      'clientMsgId': schluessel['client_msg_id'],
+      'senderId': '11',
+      'preview': schluessel['body'],
+    });
     n('allgemein', '11', 'Am Samstag ist von 9 bis 12 Uhr Wasser abgestellt (Haus 9).', const Duration(days: 2));
     n('bewohner', '11', 'Wer hat einen Akkuschrauber zum Ausleihen?', const Duration(hours: 5));
     n('bewohner', '12', 'Ich, steht vor meiner Tür.', const Duration(hours: 4, minutes: 50));
@@ -61,6 +97,12 @@ class AttrappeServer {
 
   final String ich;
 
+  /// Die eigene Person ist Admin des Servers (verwaltet jedes Gespraech).
+  final bool istAdmin;
+
+  /// Mitglieder je Gespraech: convId → userId → Rolle.
+  final mitgliedschaft = <String, Map<String, String>>{};
+
   /// Nach so langer Zeit bestaetigen die anderen eigene Nachrichten
   /// (zugestellt, dann gelesen). null = nie.
   final Duration? antwortVerzoegerung;
@@ -68,8 +110,10 @@ class AttrappeServer {
   final gespraeche = <Map<String, dynamic>>[];
   final verlauf = <Map<String, dynamic>>[];
   final personen = const [
-    {'id': '11', 'name': 'Hans Beispiel', 'email': 'hans@example.org', 'stweg': '9'},
-    {'id': '12', 'name': 'Lena Probst', 'email': 'lena@example.org', 'stweg': '11'},
+    // eigener Eintrag (Profilbild oben in der Chatliste und unter Einstellungen)
+    {'id': '7', 'name': 'Erika Muster', 'email': 'erika.muster@example.org', 'stweg': '5', 'avatar': attrappeBildErika},
+    {'id': '11', 'name': 'Hans Beispiel', 'email': 'hans@example.org', 'stweg': '9', 'avatar': attrappeBildHans},
+    {'id': '12', 'name': 'Lena Probst', 'email': 'lena@example.org', 'stweg': '11', 'avatar': attrappeBildLena},
     {'id': '13', 'name': 'Rolf Muster', 'email': 'rolf@example.org', 'stweg': '9'},
   ];
 
@@ -91,6 +135,10 @@ class AttrappeServer {
   final anfragen = <Map<String, dynamic>>[];
   final entscheide = <Map<String, dynamic>>[];
   final medien = <String, ({Uint8List bytes, bool verschluesselt, String typ})>{};
+
+  /// Vorhandene Bilder und Dateien der erfundenen Chats (getrennt von [medien],
+  /// das nur Hochgeladenes enthaelt).
+  final beispielMedien = <String, ({Uint8List bytes, bool verschluesselt, String typ})>{};
   var _id = 0;
 
   Map<String, dynamic> _ablegen(String conv, Map<String, dynamic> p) {
@@ -266,8 +314,78 @@ class AttrappeStore implements StoreApi {
         'metadata': {'participants': [s.ich, ...mitglieder]},
       };
       s.gespraeche.add(g);
+      s.mitgliedschaft[id] = {s.ich: art == 'group' ? 'admin' : 'member', for (final m in mitglieder) m: 'member'};
     }
     return Gespraech.ausJson(Map.of(g));
+  }
+
+  // ── Gruppenverwaltung wie message-store (isConvAdmin: Rolle admin oder Server-Admin) ──
+
+  Map<String, dynamic> _gespraech(String convId) {
+    final g = s.gespraeche.where((g) => g['id'] == convId).firstOrNull;
+    if (g == null) throw ApiFehler(404, 'not found');
+    return g;
+  }
+
+  void _nurAdmin(String convId) {
+    if (!s.istAdmin && s.mitgliedschaft[convId]?[s.ich] != 'admin') throw KeineBerechtigung('admin only');
+  }
+
+  void _zaehlen(String convId) => _gespraech(convId)['member_count'] = s.mitgliedschaft[convId]?.length ?? 0;
+
+  @override
+  Future<List<Mitglied>> mitglieder(String convId) async {
+    aufrufe.add('mitglieder $convId');
+    final m = s.mitgliedschaft[convId];
+    if (m == null || (!m.containsKey(s.ich) && !s.istAdmin)) throw KeineBerechtigung('not a member');
+    return [for (final e in m.entries) Mitglied(userId: e.key, rolle: e.value)];
+  }
+
+  @override
+  Future<void> umbenennen(String convId, String titel) async {
+    aufrufe.add('umbenennen $convId $titel');
+    if (titel.trim().isEmpty) throw ApiFehler(400, 'title required');
+    _nurAdmin(convId);
+    _gespraech(convId)['title'] = titel.trim();
+  }
+
+  @override
+  Future<void> gruppenBildSetzen(String convId, String? dataUrl) async {
+    aufrufe.add('gruppenbild $convId ${dataUrl == null ? 'weg' : 'neu'}');
+    if (dataUrl != null && dataUrl.length > 400000) throw ApiFehler(400, 'avatar too large');
+    _nurAdmin(convId);
+    final g = _gespraech(convId);
+    g['metadata'] = {...?(g['metadata'] as Map?)?.cast<String, dynamic>(), 'avatar': dataUrl};
+  }
+
+  @override
+  Future<void> mitgliederHinzufuegen(String convId, List<String> userIds) async {
+    aufrufe.add('hinzufuegen $convId ${userIds.join(',')}');
+    _nurAdmin(convId);
+    final m = s.mitgliedschaft[convId] ??= {};
+    for (final u in userIds) {
+      m.putIfAbsent(u, () => 'member');
+    }
+    _zaehlen(convId);
+  }
+
+  @override
+  Future<void> mitgliedEntfernen(String convId, String userId) async {
+    aufrufe.add('entfernen $convId $userId');
+    _nurAdmin(convId);
+    s.mitgliedschaft[convId]?.remove(userId);
+    _zaehlen(convId);
+  }
+
+  @override
+  Future<void> rolleSetzen(String convId, String userId, String rolle) async {
+    aufrufe.add('rolle $convId $userId $rolle');
+    if (!gruppenRollen.contains(rolle)) throw ApiFehler(400, 'invalid role');
+    _nurAdmin(convId);
+    final m = s.mitgliedschaft[convId];
+    if (m == null || !m.containsKey(userId)) throw ApiFehler(404, 'not a member');
+    m[userId] = rolle;
+    if (userId == s.ich) _gespraech(convId)['role'] = rolle;
   }
 
   @override
@@ -322,7 +440,7 @@ class AttrappeStore implements StoreApi {
 
   @override
   Future<Uint8List> herunterladen(String mediaId) async {
-    final m = s.medien[mediaId];
+    final m = s.medien[mediaId] ?? s.beispielMedien[mediaId];
     if (m == null) throw ApiFehler(404, 'not found');
     return m.bytes;
   }
@@ -416,7 +534,7 @@ class AttrappeBroker implements MessengerTransport {
   void _bestaetigen(String conv, String cmid) {
     final v = s.antwortVerzoegerung;
     if (v == null) return;
-    final andere = s.personen.map((p) => p['id']!).take(conv.startsWith('dm-') ? 1 : 3).toList();
+    final andere = s.personen.map((p) => p['id']!).where((id) => id != s.ich).take(conv.startsWith('dm-') ? 1 : 3).toList();
     void alle(bool gelesen) {
       for (final u in andere) {
         (s.quittungen['$conv|$cmid'] ??= {})[u] = gelesen;

@@ -4,8 +4,9 @@
 /// Der message-store bleibt die Quelle der Wahrheit; beim Verbinden holt der
 /// [MessengerDienst] Fehlendes ueber die History-API nach.
 ///
-/// Aufbau: `index` (Person, Gespraeche, Verzeichnis, Stand je Gespraech) und
-/// eine Datei `c_<conv>` je Gespraech. Geschrieben wird gebuendelt (300 ms).
+/// Aufbau: `index` (Person, Gespraeche, Verzeichnis, Stand je Gespraech,
+/// Lokales wie Anheften/Archiv/Entwuerfe) und eine Datei `c_<conv>` je
+/// Gespraech. Geschrieben wird gebuendelt (300 ms).
 /// Warum JSON-Dateien und nicht SQLite/drift: siehe docs/aufbau.md.
 library;
 
@@ -38,6 +39,19 @@ class NachrichtenSpeicher {
   final _mehr = <String, bool>{};
   final _nachrichten = <String, Map<String, Nachricht>>{};
   final _geladen = <String>{};
+
+  // Nur auf diesem Geraet (wie Fossify/Kotlin-App, der Server kennt das nicht):
+  final _angeheftet = <String>{};
+  final _archiv = <String>{};
+  final _alsUngelesen = <String>{};
+  final _entwuerfe = <String, String>{};
+
+  /// Lokal geloescht (Zeit in ms): Nachrichten bis dahin kommen auch ueber
+  /// den Verlauf nicht wieder (Kotlin RosenwegSpeicher.loescheVerlaufLokal).
+  final _geleert = <String, int>{};
+
+  /// „Für mich gelöscht“: clientMsgIds je Gespraech.
+  final _verborgen = <String, Set<String>>{};
   final _schmutzig = <String>{};
   var _indexSchmutzig = false;
   Timer? _timer;
@@ -78,6 +92,7 @@ class NachrichtenSpeicher {
           }
           (j['letzte'] as Map? ?? const {}).forEach((k, v) => _letzte['$k'] = (v as num).toInt());
           (j['mehr'] as Map? ?? const {}).forEach((k, v) => _mehr['$k'] = v == true);
+          _lokalLesen(j['lokal']);
         } else {
           Protokoll.schreiben('Messenger: Speicher einer anderen Person – geleert');
           await ablage.allesLoeschen();
@@ -98,7 +113,33 @@ class NachrichtenSpeicher {
     _nachrichten.clear();
     _geladen.clear();
     _schmutzig.clear();
+    _angeheftet.clear();
+    _archiv.clear();
+    _alsUngelesen.clear();
+    _entwuerfe.clear();
+    _geleert.clear();
+    _verborgen.clear();
   }
+
+  void _lokalLesen(Object? j) {
+    if (j is! Map) return;
+    Iterable<String> liste(Object? x) => x is List ? x.map((e) => '$e') : const [];
+    _angeheftet.addAll(liste(j['pin']));
+    _archiv.addAll(liste(j['archiv']));
+    _alsUngelesen.addAll(liste(j['ungelesen']));
+    (j['entwurf'] as Map? ?? const {}).forEach((k, v) => _entwuerfe['$k'] = '$v');
+    (j['geleert'] as Map? ?? const {}).forEach((k, v) => _geleert['$k'] = (v as num).toInt());
+    (j['verborgen'] as Map? ?? const {}).forEach((k, v) => _verborgen['$k'] = liste(v).toSet());
+  }
+
+  Map<String, dynamic> _lokalJson() => {
+        'pin': _angeheftet.toList(),
+        'archiv': _archiv.toList(),
+        'ungelesen': _alsUngelesen.toList(),
+        'entwurf': _entwuerfe,
+        'geleert': _geleert,
+        'verborgen': {for (final e in _verborgen.entries) e.key: e.value.toList()},
+      };
 
   // ── Gespraeche und Personen ──
 
@@ -114,9 +155,107 @@ class NachrichtenSpeicher {
     for (final id in weg) {
       _nachrichten.remove(id);
       _letzte.remove(id);
+      _lokalVergessen(id);
+      _geleert.remove(id);
+      _verborgen.remove(id);
       unawaited(ablage.entfernen(_name(id)));
     }
     _index();
+  }
+
+  // ── Nur auf diesem Geraet: Anheften, Archiv, ungelesen, Entwuerfe ──
+
+  Set<String> get angeheftet => Set.unmodifiable(_angeheftet);
+  Set<String> get archiv => Set.unmodifiable(_archiv);
+  Set<String> get alsUngelesen => Set.unmodifiable(_alsUngelesen);
+
+  void anheften(String convId, bool ja) => _menge(_angeheftet, convId, ja);
+  void archivieren(String convId, bool ja) => _menge(_archiv, convId, ja);
+  void ungelesenMarkieren(String convId, bool ja) => _menge(_alsUngelesen, convId, ja);
+
+  void _menge(Set<String> m, String id, bool ja) {
+    if (ja ? m.add(id) : m.remove(id)) _index();
+  }
+
+  /// Angefangener Text eines Chats (null = keiner).
+  String? entwurf(String convId) => _entwuerfe[convId];
+
+  /// Entwurf merken; leer = weg. true = geaendert.
+  bool entwurfSetzen(String convId, String text) {
+    final alt = _entwuerfe[convId];
+    if (text.trim().isEmpty) {
+      if (alt == null) return false;
+      _entwuerfe.remove(convId);
+    } else {
+      if (alt == text) return false;
+      _entwuerfe[convId] = text;
+    }
+    _index();
+    return true;
+  }
+
+  void _lokalVergessen(String id) {
+    _angeheftet.remove(id);
+    _archiv.remove(id);
+    _alsUngelesen.remove(id);
+    _entwuerfe.remove(id);
+  }
+
+  /// Verlauf nur hier loeschen: Nachrichten, Entwurf, Markierungen weg; der
+  /// Chat erscheint erst mit einer neuen Nachricht wieder in der Liste.
+  /// Beim Server und bei den anderen bleibt alles.
+  void verlaufLokalLoeschen(String convId) {
+    final m = _nachrichten[convId];
+    var bis = DateTime.now().millisecondsSinceEpoch;
+    for (final n in m?.values ?? const <Nachricht>[]) {
+      if (n.zeit.millisecondsSinceEpoch > bis) bis = n.zeit.millisecondsSinceEpoch;
+    }
+    _geleert[convId] = bis;
+    m?.clear();
+    _geladen.add(convId);
+    _mehr[convId] = false;
+    _lokalVergessen(convId);
+    _verborgen.remove(convId);
+    _geaendert(convId);
+    _index();
+  }
+
+  /// Lokal geloescht und seither nichts Neues: nicht in der Liste zeigen.
+  bool ausgeblendet(String convId) => _geleert.containsKey(convId) && (_nachrichten[convId]?.isEmpty ?? true);
+
+  /// Nachrichten „für mich löschen“: weg und kommen nicht wieder.
+  void verbergen(String convId, Iterable<String> clientMsgIds) {
+    final m = _nachrichten[convId];
+    final v = _verborgen[convId] ??= {};
+    for (final id in clientMsgIds) {
+      v.add(id);
+      m?.remove(id);
+    }
+    _geaendert(convId);
+    _index();
+  }
+
+  bool _ausgeschlossen(Nachricht n) {
+    if (_verborgen[n.convId]?.contains(n.clientMsgId) ?? false) return true;
+    final bis = _geleert[n.convId];
+    return bis != null && n.zeit.millisecondsSinceEpoch <= bis;
+  }
+
+  /// Volltextsuche ueber alle Nachrichten auf diesem Geraet (auch entschluesselte
+  /// DMs: der Server kann sie nicht durchsuchen), neueste zuerst.
+  List<Nachricht> suchen(String q, {int hoechstens = 200}) {
+    final s = q.trim().toLowerCase();
+    if (s.isEmpty) return const [];
+    final l = <Nachricht>[];
+    for (final m in _nachrichten.values) {
+      for (final n in m.values) {
+        if (n.geloescht) continue;
+        final t = n.text ?? n.medien?['filename'] as String?;
+        if (t != null && t.toLowerCase().contains(s)) l.add(n);
+      }
+    }
+    final r = _sortiert(l).reversed;
+    return r.take(hoechstens).toList();
   }
 
   void gespraechGeaendert() => _index();
@@ -195,7 +334,10 @@ class NachrichtenSpeicher {
       _letzte[n.convId] = sid;
       _indexSchmutzig = true;
     }
+    // lokal geloescht oder fuer mich geloescht: nicht wieder aufnehmen
+    if (alt == null && _ausgeschlossen(n)) return (nachricht: n, neu: false);
     if (alt == null) {
+      n.empfangen ??= DateTime.now();
       m[n.clientMsgId] = n;
       _kuerzen(m);
       _geaendert(n.convId);
@@ -304,6 +446,7 @@ class NachrichtenSpeicher {
         'personen': [for (final p in _personen.values) p.zuJson()],
         'letzte': _letzte,
         'mehr': _mehr,
+        'lokal': _lokalJson(),
       });
     }
     if (dateien.isEmpty) return _schreibt;

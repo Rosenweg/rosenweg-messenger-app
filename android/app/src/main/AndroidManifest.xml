@@ -19,6 +19,8 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <!-- App-Sperre mit Fingerabdruck/Gesicht (sperre/GeraeteSperre.kt); normale Berechtigung, ohne Nachfrage -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <!-- Stufe 2: SMS/MMS als Standard-SMS-App, nur auf geteilten Rosenweg-Telefonen
          (lib/sms, android/.../sms/SmsModus.kt). Auf privaten Telefonen sind die
          SMS-Bausteine per PackageManager aus und es wird nichts davon angefragt. -->
@@ -29,6 +31,9 @@
     <uses-permission android:name="android.permission.RECEIVE_WAP_PUSH" />
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <!-- Sprachnachricht als MMS aufnehmen (sms/Aufnahme.kt); erst beim Aufnehmen gefragt -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
     <!-- Genaue Wecker: Notfall-Wiederholung alle 2 min, geplante SMS. Nur SCHEDULE_EXACT_ALARM

@@ -27,7 +27,7 @@ import java.util.concurrent.Executors
  * Kanal zwischen Dart (lib/sms/sms_plattform.dart) und dem SMS-Teil:
  * Methoden "ch.rosenweg4303.messenger/sms", Ereignisse
  * "ch.rosenweg4303.messenger/sms_ereignisse" (neu, geaendert, fehler, modus,
- * eingang). Lange Arbeit laeuft im Hintergrund, die Antwort auf dem
+ * eingang, abgespielt, aufnahmeVoll). Lange Arbeit laeuft im Hintergrund, die Antwort auf dem
  * Haupt-Thread.
  */
 class SmsKanal(private val activity: Activity, boten: BinaryMessenger) : MethodChannel.MethodCallHandler {
@@ -36,6 +36,7 @@ class SmsKanal(private val activity: Activity, boten: BinaryMessenger) : MethodC
         const val EREIGNISSE = "ch.rosenweg4303.messenger/sms_ereignisse"
         const val ROLLE = 4320
         const val RECHTE = 4321
+        const val MIKROFON = 4322
 
         private val haupt = Handler(Looper.getMainLooper())
         @Volatile private var senke: EventChannel.EventSink? = null
@@ -50,6 +51,8 @@ class SmsKanal(private val activity: Activity, boten: BinaryMessenger) : MethodC
     private val arbeit = Executors.newFixedThreadPool(2)
     private var rolleErgebnis: MethodChannel.Result? = null
     private var rechteErgebnis: MethodChannel.Result? = null
+    private var mikrofonErgebnis: (() -> Unit)? = null
+    private val aufnahme = Aufnahme(activity.applicationContext)
     private var spieler: MediaPlayer? = null
     private var eingang: Map<String, Any?>? = null
 
@@ -140,6 +143,29 @@ class SmsKanal(private val activity: Activity, boten: BinaryMessenger) : MethodC
             "sims" -> hinten(r) { leser.sims() }
             "kontakte" -> hinten(r) { leser.kontakte() }
             "name" -> hinten(r) { leser.name(call.argument<String>("nummer") ?: "") }
+            "kontaktFoto" -> hinten(r) { leser.foto(call.argument<String>("nummer") ?: "") }
+            "aufnahmeStarten" -> mitMikrofon(r) {
+                try {
+                    aufnahme.starten(call.argument<Int>("grenze") ?: -1) { melden(mapOf("art" to "aufnahmeVoll")) }
+                    r.success(true)
+                } catch (e: Exception) {
+                    r.error("aufnahme", e.message ?: "Mikrofon nicht verfügbar", null)
+                }
+            }
+            "aufnahmeBeenden" -> r.success(aufnahme.beenden())
+            "aufnahmeVerwerfen" -> {
+                aufnahme.verwerfen()
+                r.success(true)
+            }
+            "videoVerkleinern" -> {
+                val b = call.argument<ByteArray>("bytes")
+                val grenze = call.argument<Int>("grenze") ?: -1
+                if (b == null || grenze <= 0) {
+                    r.success(null)
+                } else {
+                    arbeit.execute { VideoVerkleinern.verkleinern(ctx, b, grenze) { x -> haupt.post { r.success(x) } } }
+                }
+            }
             "gesperrteNummern" -> hinten(r) { leser.gesperrteNummern() }
             "sperren" -> hinten(r) { leser.nummerSperren(call.argument<String>("nummer") ?: "", call.argument<Boolean>("ja") ?: true) }
             "zusatz" -> r.success(SmsZusatz.alle(ctx))
@@ -262,6 +288,16 @@ class SmsKanal(private val activity: Activity, boten: BinaryMessenger) : MethodC
         activity.requestPermissions(fehlt.toTypedArray(), RECHTE)
     }
 
+    /** Mikrofon fuer die Sprachnachricht: fragen, falls noetig; ohne Erlaubnis false. */
+    private fun mitMikrofon(r: MethodChannel.Result, f: () -> Unit) {
+        if (darf(Manifest.permission.RECORD_AUDIO)) {
+            f()
+            return
+        }
+        mikrofonErgebnis = { if (darf(Manifest.permission.RECORD_AUDIO)) f() else r.success(false) }
+        activity.requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), MIKROFON)
+    }
+
     /** Aus MainActivity.onActivityResult; true = behandelt. */
     fun ergebnis(code: Int): Boolean {
         if (code != ROLLE) return false
@@ -274,6 +310,12 @@ class SmsKanal(private val activity: Activity, boten: BinaryMessenger) : MethodC
     }
 
     fun rechte(code: Int): Boolean {
+        if (code == MIKROFON) {
+            val f = mikrofonErgebnis
+            mikrofonErgebnis = null
+            f?.invoke()
+            return true
+        }
         if (code != RECHTE) return false
         val r = rechteErgebnis ?: return true
         rechteErgebnis = null
