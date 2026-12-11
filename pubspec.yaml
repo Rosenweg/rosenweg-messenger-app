@@ -77,3 +77,8 @@ flutter:
     - assets/logo/rosenweg-messenger-app-klein.png
     # Standardlogos der Gruppen (wie pwa/icons/groups/ der PWA)
     - assets/gruppen/
+    # Eigene Toene der offenen App (assets/toene/erzeugen.py, lib/plattform/toene.dart)
+    - assets/toene/neu.wav
+    - assets/toene/leise.wav
+    - assets/toene/alarm.wav
+    - assets/toene/ok.wav

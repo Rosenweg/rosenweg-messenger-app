@@ -28,5 +28,11 @@
         <receiver android:name=".sms.MeldungAktion" tools:node="remove" />
         <receiver android:name=".sms.GeplantWecker" tools:node="remove" />
         <receiver android:name=".sms.GeplantNeuStellen" tools:node="remove" />
+        <!-- Selbst-Loeschen beim Abmelden gilt nur fuer geteilte Telefone; die bekommen die
+             APK aus /apps (mit SMS), nie die Play-Fassung. Privat waeren es nur zwei offene
+             Bausteine mehr. Faellt der Provider weg, loescht Rosenweg Geraet ohnehin alles
+             (clearApplicationUserData) - Datenschutz bleibt. -->
+        <receiver android:name=".abmeldung.AbmeldungEmpfang" tools:node="remove" />
+        <provider android:name=".abmeldung.LoeschBestaetigung" tools:node="remove" />
     </application>
 </manifest>

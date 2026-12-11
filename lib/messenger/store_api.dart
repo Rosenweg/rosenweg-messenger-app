@@ -131,6 +131,17 @@ abstract class StoreApi {
   Future<Uint8List> herunterladen(String mediaId);
 }
 
+/// Antwort des message-store „am Server nicht eingerichtet“ (503 mit
+/// `code` fcm_not_configured / webpush_not_configured; aeltere Server nur mit
+/// dem Text in `error`). Ein 503 des Webservers (message-store weg) hat beides
+/// nicht und bleibt „Server nicht erreichbar“.
+bool nichtEingerichtet(Object? j) {
+  if (j is! Map) return false;
+  const codes = {'fcm_not_configured', 'webpush_not_configured'};
+  const texte = {'fcm not configured', 'web-push not configured'};
+  return codes.contains(j['code']) || texte.contains(j['error']);
+}
+
 class HttpStoreApi implements StoreApi {
   HttpStoreApi(this.zugang, {http.Client? client}) : _http = client ?? http.Client();
   final MessengerZugang zugang;
@@ -155,6 +166,9 @@ class HttpStoreApi implements StoreApi {
     if (r.statusCode >= 200 && r.statusCode < 300) return j;
     final text = j is Map && j['error'] is String ? j['error'] as String : 'Messenger-Server: Fehler ${r.statusCode}';
     if (r.statusCode == 403) throw KeineBerechtigung(text, j);
+    // 503 des message-store selbst („kein Schluessel am Server“) ist eine Antwort,
+    // kein Ausfall: FCM schaltet dann auf die eigene Verbindung um.
+    if (r.statusCode == 503 && nichtEingerichtet(j)) throw ApiFehler(503, text, j);
     if (r.statusCode >= 502 && r.statusCode <= 504) throw ServerNichtErreichbar();
     throw ApiFehler(r.statusCode, text, j);
   }

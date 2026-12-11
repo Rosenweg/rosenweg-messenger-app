@@ -10,12 +10,14 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
-import 'package:rosenweg_basis/rosenweg_basis.dart' show Protokoll;
+import 'package:rosenweg_basis/rosenweg_basis.dart' show ApiFehler, Protokoll;
 
 import '../ablage/ablage_basis.dart';
 import '../erweiterungen.dart';
 import '../protokoll.dart';
+import '../store_api.dart' show StoreApi;
 import '../zugang.dart' show GeheimAblage;
+import 'geraete.dart';
 import 'krypto.dart';
 import 'krypto.dart' as krypto;
 
@@ -150,6 +152,9 @@ class E2eDm extends ChangeNotifier implements DmVerschluesselung {
       'sigPubkey': _sig!.oeffentlichB64,
     };
     final r = await u.api.json('POST', '/api/devices', body);
+    // In „Meine Geräte“ (anderes Geraet) entfernt: der Server gibt diesen Schluessel nicht mehr aus
+    entfernt = r is Map && r['revoked'] == true;
+    if (entfernt) Protokoll.schreiben('Messenger: dieses Gerät wurde in „Meine Geräte“ entfernt');
     if (r is Map && r['sigBind'] == 'required') {
       // Bestandsgeraet: Signaturschluessel nur mit Besitzbeweis des E2E-Schluessels
       final c = await u.api.json('POST', '/api/devices/sig-bind/challenge', {'deviceId': u.geraetId});
@@ -333,31 +338,57 @@ class E2eDm extends ChangeNotifier implements DmVerschluesselung {
   Future<void> _pruefeAnfragen() async {
     final u = _u;
     if (u == null) return;
-    final r = await u.api.json('GET', '/api/link/requests?deviceId=${Uri.encodeComponent(u.geraetId)}');
-    final l = r is Map && r['requests'] is List ? r['requests'] as List : const [];
     var neu = false;
-    for (final q in l) {
-      if (q is! Map || q['pubkey'] is! String) continue;
-      final id = '${q['id']}';
-      if ('${q['deviceId']}'.startsWith('hist-') || !_gefragt.add(id)) continue;
-      anfragen.add(Verlaufsanfrage(
-        id: id,
-        deviceId: '${q['deviceId']}',
-        pubkey: q['pubkey'] as String,
-        label: q['label'] as String?,
-        zeit: DateTime.tryParse('${q['createdAt']}')?.toLocal(),
-      ));
+    for (final a in await offeneAnfragen(u.api, u.geraetId)) {
+      if (!_gefragt.add(a.id)) continue;
+      anfragen.add(a);
       neu = true;
     }
     if (neu) notifyListeners();
   }
 
+  /// Offene Verlaufsanfragen anderer eigener Geraete beim Server (auch fuer
+  /// die Meldung aus FCM, ohne angemeldeten Schluessel).
+  static Future<List<Verlaufsanfrage>> offeneAnfragen(StoreApi api, String geraetId) async {
+    final r = await api.json('GET', '/api/link/requests?deviceId=${Uri.encodeComponent(geraetId)}');
+    final l = r is Map && r['requests'] is List ? r['requests'] as List : const [];
+    return [
+      for (final q in l)
+        if (q is Map && q['pubkey'] is String && !'${q['deviceId']}'.startsWith('hist-'))
+          Verlaufsanfrage(
+            id: '${q['id']}',
+            deviceId: '${q['deviceId']}',
+            pubkey: q['pubkey'] as String,
+            label: q['label'] as String?,
+            zeit: DateTime.tryParse('${q['createdAt']}')?.toLocal(),
+          ),
+    ];
+  }
+
+  /// Angemeldete Person (nach [bereit]).
+  String? get eigeneId => _u?.eigeneId;
+
+  /// Angemeldet und bereit zum Entscheiden (nach [bereit])?
+  bool get kannEntscheiden => _u != null && _sig != null;
+
+  /// Eine Anfrage, frisch vom Server (Knopf in der Meldung): null = nicht
+  /// (mehr) offen. Der Fingerabdruck wird hier aus dem Schluessel berechnet.
+  Future<Verlaufsanfrage?> offeneAnfrage(String id) async {
+    final u = _u;
+    if (u == null) return null;
+    for (final a in await offeneAnfragen(u.api, u.geraetId)) {
+      if (a.id == id) return a;
+    }
+    return null;
+  }
+
   /// Bestaetigen oder ablehnen (mit Besitzbeweis); bestaetigt = Verlauf nur an
-  /// dieses Geraet mit diesem Schluessel nachschieben.
-  Future<void> entscheiden(Verlaufsanfrage a, bool ok) async {
+  /// dieses Geraet mit diesem Schluessel nachschieben. [abwarten]: bis das
+  /// Nachschieben fertig ist (kurze Engine ohne Fenster, die danach endet).
+  Future<void> entscheiden(Verlaufsanfrage a, bool ok, {bool abwarten = false}) async {
     final u = _u;
     if (u == null) return;
-    anfragen.remove(a);
+    anfragen.removeWhere((x) => x.id == a.id);
     notifyListeners();
     final fp = a.fingerabdruck; // selbst berechnet
     final decision = ok ? 'confirm' : 'deny';
@@ -372,7 +403,13 @@ class E2eDm extends ChangeNotifier implements DmVerschluesselung {
       'signature': sig,
       'sigFormat': 'p1363',
     });
-    if (ok) unawaited(_nachschieben(nur: (deviceId: a.deviceId, pubkey: a.pubkey), fp: fp));
+    if (!ok) return;
+    final f = _nachschieben(nur: (deviceId: a.deviceId, pubkey: a.pubkey), fp: fp);
+    if (abwarten) {
+      await f;
+    } else {
+      unawaited(f);
+    }
   }
 
   bool _kuerzlich(Object? ts) {
@@ -380,13 +417,55 @@ class E2eDm extends ChangeNotifier implements DmVerschluesselung {
     return t == null || DateTime.now().difference(t) < const Duration(days: _aktivTage);
   }
 
+  // ── Meine Geraete (von Hand, wie die PWA) ──
+
+  /// Dieses Geraet wurde auf einem anderen entfernt (`POST /api/devices` → `revoked`):
+  /// Direktnachrichten werden nicht mehr fuer es verschluesselt.
+  var entfernt = false;
+
+  /// „Gerät entfernen“: `DELETE /api/devices/:id` (nur eigene, nicht dieses Geraet
+  /// und nicht das Verlauf-Postfach). Der Server setzt `revoked_at`, loescht die
+  /// Push-Abos des Geraets und meldet es auf `keys/<uid>`; danach verschluesselt
+  /// niemand mehr fuer dieses Geraet.
+  Future<void> geraetEntfernen(EigenesGeraet g) async {
+    final u = _u;
+    if (u == null) throw StateError('Noch nicht verbunden.');
+    if (g.diesesGeraet || g.deviceId == u.geraetId || g.verlaufPostfach) {
+      throw UebertragungAbgelehnt('Dieses Gerät lässt sich hier nicht entfernen. Zum Entfernen bitte abmelden.');
+    }
+    await u.api.json('DELETE', '/api/devices/${Uri.encodeComponent(g.deviceId)}');
+    _schluesselCache.clear();
+  }
+
+  /// Eigene angemeldete Geraete (`GET /api/link/devices`), dieses zuerst.
+  Future<List<EigenesGeraet>> eigeneGeraete() async {
+    final u = _u;
+    if (u == null) throw StateError('Noch nicht verbunden.');
+    return geraeteAus(await u.api.json('GET', '/api/link/devices'), meineId: u.geraetId);
+  }
+
+  /// „Verlauf übertragen“ (PWA `backfillToDevice`): allen hier lesbaren
+  /// DM-Verlauf fuer [g] neu verschluesseln und hochladen, auch wenn der
+  /// automatische Abgleich ihn schon geschickt hat (der Server legt jede
+  /// Nachricht nur einmal ab). -> Anzahl abgelegter Nachrichten.
+  /// Wirft [UebertragungAbgelehnt], wenn der Schluessel des Geraets sich
+  /// geaendert hat oder (noch) nicht bestaetigt ist.
+  Future<int> verlaufUebertragen(EigenesGeraet g) async {
+    if (_u?.eigeneId == null || _ecdh == null) throw StateError('Noch nicht verbunden.');
+    if (g.diesesGeraet || g.verlaufPostfach) throw UebertragungAbgelehnt('Dieses Gerät hat keinen Verlauf zu bekommen.');
+    return _nachschieben(nur: (deviceId: g.deviceId, pubkey: g.pubkey), vonHand: true);
+  }
+
   /// Lesbaren DM-Verlauf fuer eigene andere und fremde Geraete neu
   /// verschluesseln (`autoBackfillDevices`). Wasserzeichen je Gespraech,
-  /// Geraet und Schluessel verhindern doppelte Arbeit.
-  Future<void> _nachschieben({ZielGeraet? nur, String? fp}) async {
+  /// Geraet und Schluessel verhindern doppelte Arbeit. [vonHand]: nur das
+  /// eigene Geraet [nur], ohne Wasserzeichen und Alter, Fehler werfen.
+  /// -> Anzahl abgelegter Nachrichten.
+  Future<int> _nachschieben({ZielGeraet? nur, String? fp, bool vonHand = false}) async {
     final u = _u!;
     final ich = u.eigeneId;
-    if (ich == null) return;
+    if (ich == null) return 0;
+    var abgelegt = 0;
     Map<String, dynamic> wz;
     try {
       final t = await ablage.lesen(_wasserDatei);
@@ -399,17 +478,22 @@ class E2eDm extends ChangeNotifier implements DmVerschluesselung {
     try {
       final r = await u.api.json('GET', '/api/link/devices');
       for (final d in (r is Map && r['devices'] is List ? r['devices'] as List : const [])) {
-        if (d is Map && d['pubkey'] is String && d['deviceId'] != u.geraetId && _kuerzlich(d['lastSeen'])) {
+        if (d is Map && d['pubkey'] is String && d['deviceId'] != u.geraetId && (vonHand || _kuerzlich(d['lastSeen']))) {
           meine.add((deviceId: '${d['deviceId']}', pubkey: d['pubkey'] as String, owner: ich));
         }
       }
     } catch (e) {
+      if (vonHand) rethrow;
       Protokoll.schreiben('Messenger: eigene Geräte', e);
     }
+    if (vonHand && !meine.any((t) => t.deviceId == nur?.deviceId && t.pubkey == nur?.pubkey)) {
+      throw UebertragungAbgelehnt('Das Gerät ist nicht mehr angemeldet oder hat einen neuen Schlüssel. Bitte Liste neu laden.');
+    }
+    var geprueft = false;
     for (final g in u.gespraeche().where((g) => g.istDm).toList()) {
       final peer = g.partner(ich);
       final fremde = <({String deviceId, String pubkey, String owner})>[];
-      if (peer != null) {
+      if (peer != null && !vonHand) {
         try {
           final r = await u.api.json('GET', '/api/keys/${Uri.encodeComponent(peer)}');
           for (final k in (r is Map && r['keys'] is List ? r['keys'] as List : const [])) {
@@ -433,6 +517,7 @@ class E2eDm extends ChangeNotifier implements DmVerschluesselung {
           if (k != null) lesbar.add((id: (m['id'] as num).toInt(), senderId: '${m['sender_id']}', createdAt: m['created_at'], klar: k));
         }
       } catch (e) {
+        if (vonHand) rethrow;
         Protokoll.schreiben('Messenger: Verlauf fürs Nachschieben', e);
         continue;
       }
@@ -441,8 +526,14 @@ class E2eDm extends ChangeNotifier implements DmVerschluesselung {
       for (final d in ziele) {
         final pk = d.pubkey;
         final key = '${g.id}:${d.deviceId}:${pk.substring(pk.length > 16 ? pk.length - 16 : 0)}';
-        if (((wz[key] as num?) ?? 0) >= maxId) continue;
-        if (!await _schluesselUnveraendert(d, fp)) continue;
+        if (!vonHand && ((wz[key] as num?) ?? 0) >= maxId) continue;
+        if (!vonHand || !geprueft) {
+          if (!await _schluesselUnveraendert(d, fp)) {
+            if (vonHand) throw UebertragungAbgelehnt('Der Schlüssel des Zielgeräts hat sich geändert. Bitte Liste neu laden.');
+            continue;
+          }
+          geprueft = true;
+        }
         final eintraege = <Map<String, dynamic>>[];
         for (final m in lesbar) {
           try {
@@ -457,15 +548,29 @@ class E2eDm extends ChangeNotifier implements DmVerschluesselung {
         }
         if (eintraege.isEmpty) continue;
         try {
-          await u.api.json('POST', '/api/link/backfill', {'targetDeviceId': d.deviceId, 'targetPubkey': pk, 'entries': eintraege});
+          // in Teilen zu 200 wie die PWA
+          for (var i = 0; i < eintraege.length; i += 200) {
+            final teil = eintraege.sublist(i, i + 200 > eintraege.length ? eintraege.length : i + 200);
+            final r = await u.api.json('POST', '/api/link/backfill', {'targetDeviceId': d.deviceId, 'targetPubkey': pk, 'entries': teil});
+            abgelegt += r is Map && r['stored'] is num ? (r['stored'] as num).toInt() : teil.length;
+          }
           wz[key] = maxId;
           geaendert = true;
         } catch (e) {
+          if (vonHand) {
+            if (geaendert) await ablage.schreiben(_wasserDatei, jsonEncode(wz));
+            // 403: Schluessel des Zielgeraets (noch) nicht bestaetigt
+            if (e is ApiFehler && e.status == 403) {
+              throw UebertragungAbgelehnt('Das Gerät ist noch nicht bestätigt. Erst die Verlaufsanfrage des Geräts bestätigen.');
+            }
+            rethrow;
+          }
           Protokoll.schreiben('Messenger: Verlauf nachschieben', e);
         }
       }
     }
     if (geaendert) await ablage.schreiben(_wasserDatei, jsonEncode(wz));
+    return abgelegt;
   }
 
   /// Direkt vor dem Verschluesseln: aktueller Schluessel des Zielgeraets noch

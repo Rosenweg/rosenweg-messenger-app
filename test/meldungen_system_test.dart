@@ -108,6 +108,7 @@ void main() {
         beiKrise: (a) => krise = a,
         beiUngelesen: (n) => ungelesen = n,
         meldung: (_, m) async => gezeigt.add(m),
+        konto: () => '7',
       );
     });
 
@@ -140,6 +141,12 @@ void main() {
       vorn = false;
       h.neueNachricht(g, nachricht('bewohner', 3), 'Hans', imOffenenChat: false);
       expect(gezeigt.last.titel, 'Hans · Bewohner');
+      // fuer die Meldung im Nachrichtenstil (Android): Absender, Chat, Kennung, Antworten
+      expect(gezeigt.last.absender, 'Hans');
+      expect(gezeigt.last.chat, 'Bewohner');
+      expect(gezeigt.last.nachricht, 'c3');
+      expect(gezeigt.last.antworten, isTrue);
+      expect(gezeigt.last.konto, '7');
       h.krise(true);
       h.ungelesen(3);
       expect(krise, isTrue);

@@ -3,6 +3,9 @@ package ch.rosenweg4303.messenger
 
 import android.content.Intent
 import android.os.Bundle
+import ch.rosenweg4303.messenger.abmeldung.SelbstLoeschen
+import ch.rosenweg4303.messenger.meldung.MeldungKanal
+import ch.rosenweg4303.messenger.meldung.Toene
 import ch.rosenweg4303.messenger.notfall.NotfallKanal
 import ch.rosenweg4303.messenger.sms.SmsKanal
 import ch.rosenweg4303.messenger.sms.SmsModus
@@ -14,6 +17,8 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     private var sms: SmsKanal? = null
     private var notfall: MethodChannel? = null
+    private var meldung: MethodChannel? = null
+    private var loeschen: MethodChannel? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -62,11 +67,20 @@ class MainActivity : FlutterActivity() {
         }
         // Notfall-Alarm (notfall/NotfallKanal.kt); senden kann sie nach "bereit" aus Dart
         notfall = NotfallKanal.anmelden(this, flutterEngine.dartExecutor.binaryMessenger)
+        // Rosenweg-Meldungen mit Knoepfen (meldung/MeldungKanal.kt), eigene Toene der offenen App
+        meldung = MeldungKanal.anmelden(this, flutterEngine.dartExecutor.binaryMessenger)
+        Toene.anmelden(this, flutterEngine.dartExecutor.binaryMessenger)
+        // Abmelden am geteilten Telefon: vor und nach dem Selbst-Loeschen (abmeldung/SelbstLoeschen.kt)
+        loeschen = SelbstLoeschen.Kanal.anmelden(flutterEngine.dartExecutor.binaryMessenger)
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         NotfallKanal.abmelden(notfall)
         notfall = null
+        MeldungKanal.abmelden(meldung)
+        meldung = null
+        SelbstLoeschen.Kanal.abmelden(loeschen)
+        loeschen = null
         super.cleanUpFlutterEngine(flutterEngine)
     }
 

@@ -135,6 +135,13 @@ Future<PushMeldung?> pushAuswerten(RosenwegApp app, Map<String, dynamic> daten, 
     speicher: speicher,
     entschluesseln: (g, n) async => schluessel ? t.e2e.entschluesseln(g, n) : null,
     eigeneId: person,
+    offeneAnfrage: () async {
+      final l = await E2eDm.offeneAnfragen(t.api, id);
+      if (l.isEmpty) return null;
+      // die neueste (FCM sagt nicht, welche)
+      l.sort((a, b) => (a.zeit ?? DateTime(0)).compareTo(b.zeit ?? DateTime(0)));
+      return l.last;
+    },
   );
 }
 

@@ -27,15 +27,18 @@ lib/messenger/speicher.dart    lokale Nachrichten, Gespräche, Personen (local-f
 lib/messenger/erweiterungen.dart  Schnittstellen für spätere Stufen (DM, Hinweise)
 lib/messenger/e2e/krypto.dart  Ende-zu-Ende wie pwa/crypto.js (pointycastle, auch Web)
 lib/messenger/e2e/dm.dart      Geräteschlüssel, Schlüssel der Gegenseite, Verlaufsabgleich
+lib/messenger/e2e/geraete.dart „Meine Geräte“: Zeilen aus /api/link/devices (Name, Plattform, zuletzt aktiv)
 lib/messenger/dienst.dart      MessengerDienst: verbindet alles, ChangeNotifier für die Seiten
 lib/messenger/aufbau.dart      setzt den Dienst für eine RosenwegSitzung zusammen
 lib/messenger/attrappe.dart    Server/Broker/Store-Attrappe für Tests und Vorführung
 lib/messenger/push_inhalt.dart FCM-Datennachricht → Meldung (Nachricht holen, DM entschlüsseln)
-lib/plattform/                 Systemmeldungen, FCM, Android-Dienst, Notfall-Alarm (Kanal), Infobereich, Start beim Anmelden
+lib/plattform/                 Systemmeldungen (Android mit Knöpfen), FCM, Web-Push, Speicher im Browser, Android-Dienst, Notfall-Alarm (Kanal), eigene Töne, Infobereich, Start beim Anmelden
+web/push_sw.js                 Service Worker nur für Web-Push (Bereich push/)
 lib/seiten/                    Oberfläche (Chats, Gespräch, Meldungen, Einstellungen)
 lib/sms/                       SMS/MMS (Stufe 2): Modell, Kanal zu Android, SmsDienst
 android/.../messenger/sms/     SMS/MMS in Kotlin: Modus, Lesen, Senden, Empfang, Meldungen, geplant
 android/.../messenger/notfall/ Notfall-Alarm in Kotlin: Sirene, Vollbild, Wiederholung, FCM direkt
+android/.../messenger/meldung/ Chat-Meldungen in Kotlin: Nachrichtenstil, Antworten, gelesen, Verlaufsanfrage, Verknüpfungen, Töne
 ```
 
 Die Seiten kennen nur `MessengerDienst`. Der Dienst kennt nur Schnittstellen
@@ -90,6 +93,40 @@ prüft gegen einen Vektor aus WebCrypto (Node), die Gegenrichtung lässt sich mi
 | `RWMEDIA1|{t,m}`, Bytes AES-GCM, `X-Encrypted: 1` | `medienKlartext`, `MessengerDienst.medienSenden` |
 | `syncDevices`: anfragen, prüfen, Backfill holen, nachschieben (Wasserzeichen) | `E2eDm.abgleichen` (nach Verbindung, alle 5 min, bei `keys/<uid>`) |
 | Verlaufsanfrage mit `window.confirm`, ECDSA-Signatur (p1363) | Fenster in `MeldungsWache`, `E2eDm.entscheiden` |
+| „Meine Geräte“ (📱): Liste, „Verlauf übertragen“ (`backfillToDevice`) | Einstellungen → „Meine Geräte“ (`GeraeteSeite`), `E2eDm.verlaufUebertragen` |
+| `ensurePersistentStorage`: `navigator.storage.persist()`, Band 30 Tage | `SpeicherDauer`, `SpeicherBand`, Einstellung „Speicher im Browser“ (nur Web) |
+
+### Meine Geräte
+
+Einstellungen → Messenger-Verbindung → **„Meine Geräte“**: alle eigenen
+angemeldeten Geräte aus `GET /api/link/devices` mit Name, Plattform (aus dem
+Namen: die Apps melden „Rosenweg Messenger (Android)“ usw., alte PWA-Zeilen mit
+rohem User-Agent werden zum Gerätetyp), zuletzt aktiv und Fingerabdruck;
+dieses Gerät zuerst und markiert, das Verlauf-Postfach `hist-…` des Servers
+nicht. Bei jedem anderen Gerät **„Verlauf übertragen“** wie die PWA: allen
+hier lesbaren DM-Verlauf für genau dieses Gerät und diesen Schlüssel neu
+verschlüsseln und in Teilen zu 200 hochladen (`POST /api/link/backfill`). Es
+ist derselbe Weg wie der automatische Abgleich (`_nachschieben`), nur ohne
+Wasserzeichen und ohne die 45-Tage-Grenze; vorher wird der aktuelle Schlüssel
+des Geräts frisch geprüft. Hat er sich geändert oder ist er noch nicht
+bestätigt (Server 403), sagt die Seite das statt still nichts zu tun. Die
+Zahl im Knopf ist, was der Server neu abgelegt hat (doppelt = einmal).
+
+**„Gerät entfernen“** (Papierkorb bei jedem anderen Gerät, mit Rückfrage):
+`DELETE /api/devices/:id` (`E2eDm.geraetEntfernen`). Der Server setzt
+`revoked_at` (nur eigene Geräte), löscht die Web-Push-Abos, FCM-Tokens und den
+liegenden Verlauf des Geräts und meldet `keys/<uid>`; danach verschlüsselt
+niemand mehr für dieses Gerät. Dieses Gerät selbst entfernt man durch
+Abmelden. Meldet sich ein entferntes Gerät wieder an, antwortet der Server mit
+`revoked: true` (es bleibt entfernt); die Seite zeigt dann einen Hinweis.
+
+### Speicher im Browser (nur Web)
+
+Wie die PWA: Der Chat-Schlüssel liegt im Speicher der Seite. Beim Start bittet
+die App um dauerhaften Speicher (`navigator.storage.persist()`); sagt der
+Browser nein, erscheint oben ein Band mit der Warnung („Später“ = 30 Tage
+Ruhe, `speicher_warnung_bis`). Unter Einstellungen → „Speicher im Browser“
+steht der Stand, bei „Nein“ mit Warnung und „Erneut beim Browser erbitten“.
 
 Die Klartexte entschlüsselter DMs liegen nur in der lokalen Ablage dieses
 Geräts; beim Abmelden oder Widerruf werden Ablage und Geräteschlüssel gelöscht.
@@ -110,11 +147,39 @@ Der Notfall meldet sich immer; auf Android als Alarm in Kotlin (siehe
 - **FCM** (Android, iOS): `FcmZustellung` meldet das Token nach jeder
   Verbindung an (`POST /api/push/fcm {app, token, deviceId, geraet}`), beim
   Abmelden ab (`DELETE`). Der Server schickt nur Kennungen
-  (`typ, convId, msgId, notfall`); `fcmImHintergrund` holt die Nachricht
-  selbst und entschlüsselt DMs auf dem Gerät (`pushAuswerten`). Fehlt
+  (`typ, convId, msgId, notfall`); die App holt die Nachricht selbst und
+  entschlüsselt DMs auf dem Gerät (`pushAuswerten`): iOS in
+  `fcmImHintergrund`, Android über Kotlin (siehe „Meldungen mit Knöpfen“). Fehlt
   `android/app/google-services.json`, wird das Google-Services-Plugin nicht
   angewendet und FCM ist still aus. Der Dienstkonto-Schlüssel liegt nur am
   Server (`/run/secrets/fcm/<paket>.json`).
+- **Web-Push** (Web-Fassung, `WebPushZustellung`): Meldungen auch bei
+  geschlossenem Tab, solange der Browser läuft. Gewählt ist **Web-Push mit
+  VAPID wie die PWA**, nicht FCM im Browser: FCM-Web bräuchte eine Web-App im
+  Firebase-Projekt (`apiKey`, `appId`, eigener VAPID-Schlüssel von Firebase,
+  Firebase-JS im Service Worker), und der Server schickt FCM nur als
+  Datennachricht ohne Anzeige – der Service Worker müsste Text und Absender
+  selbst holen, hat dafür aber keine Anmeldung. Web-Push bringt Titel und Text
+  mit; bei Direktnachrichten nur „Neue verschlüsselte Nachricht“, nie den
+  Klartext (wie bei FCM). Das geht ohne Änderung am Server.
+  - Einstellung **„Meldungen im Browser“** (aus, bis die Person sie
+    einschaltet; die Erlaubnis fragt der Browser erst nach diesem Klick).
+  - Eigener Service Worker `web/push_sw.js` mit Bereich `push/` (der Service
+    Worker von Flutter bleibt unberührt), Abo mit dem Schlüssel aus
+    `GET /api/push/vapid`, dann `POST /api/push/subscribe {subscription,
+    deviceId}`; nach jeder Verbindung erneut gemeldet.
+  - Ist ein Tab der App sichtbar und vorn, zeigt der Service Worker nichts
+    (die App meldet selbst), ausser beim Notfall. Notfall und Erinnerungen:
+    gleiche Meldung ersetzt, klingelt neu, bleibt stehen.
+  - Tipp auf die Meldung: offener Tab → nach vorn und Chat öffnen
+    (`postMessage {typ: 'chat'}`), sonst neuer Tab mit `?chat=<convId>`.
+  - Ausschalten oder Abmelden meldet das Abo beim Server ab
+    (`DELETE /api/push/subscribe {endpoint}`) und kündigt es im Browser.
+    Ältere Server ohne diesen Endpunkt löschen es beim nächsten Senden (410).
+  - Ohne VAPID-Schlüssel am Server (503) bleibt es still bei „nur bei offenem
+    Tab“; beim Einschalten sagt die App es.
+  - iPhone/iPad: Web-Push nur, wenn die Seite zum Home-Bildschirm hinzugefügt
+    ist (iOS 16.4+).
 - **Eigene Verbindung** (Android): Vordergrund-Dienst (`MessengerDienst.kt`,
   Typ `specialUse`, Begründung in [play-richtlinien.md](play-richtlinien.md))
   mit eigener Flutter-Engine (`messengerHintergrund` in main.dart), eigener
@@ -126,7 +191,12 @@ Der Notfall meldet sich immer; auf Android als Alarm in Kotlin (siehe
   - Krise (`sys/crisis`, von der App und vom Dienst gemeldet),
   - **automatisch**, wenn FCM nicht gehen kann: keine Google-Play-Dienste;
     FCM-Token nicht zu bekommen oder vom Server abgelehnt (`FcmZustellung`
-    meldet `Zustellweg.fcm(ok)`; Netzfehler zählen nicht); aktives Netz ohne
+    meldet `Zustellweg.fcm(ok)`; Netzfehler zählen nicht). „Kein Schlüssel am
+    Server“ ist ein 503 des message-store mit `code: fcm_not_configured`
+    (ältere Server: nur `error: fcm not configured`); `nichtEingerichtet` in
+    `store_api.dart` macht daraus eine Antwort (`ApiFehler`) statt „Server nicht
+    erreichbar“, also schaltet die App um. Ein 503 des Webservers ohne diese
+    Angaben zählt weiter als Netzfehler; aktives Netz ohne
     bestätigtes Internet (`NET_CAPABILITY_VALIDATED` fehlt), aber der Broker
     `mqtt.rosenweg4303.ch:443` antwortet (WLAN Rosenweg in der Krise).
     Zurück zu FCM, sobald es wieder geht. Entprellt: 30 s bis zur eigenen
@@ -139,6 +209,66 @@ Der Notfall meldet sich immer; auf Android als Alarm in Kotlin (siehe
     fragt eine Meldung „Eigene Verbindung nötig“; ein Tipp startet ihn.
   - Einstellungen zeigen „Zustellung: FCM“ bzw. „Zustellung: eigene
     Verbindung“ mit Grund (z. B. „Automatisch (offline)“).
+### Meldungen mit Knöpfen (Android)
+
+Wie die Kotlin-App (DirectReplyReceiver, MarkAsReadReceiver,
+NotificationHelper, MessengerVerbindung) und die SMS-Seite (`SmsMeldungen.kt`):
+
+- **Chat-Meldung** (`meldung/ChatMeldungen.kt`): je Chat eine im
+  Nachrichtenstil (Absender, Gruppe, letzte Nachrichten; dieselbe Nachricht aus
+  FCM und MQTT nur einmal, über die `clientMsgId`), Knöpfe **„Antworten“**
+  (Direktantwort, nicht in Kanälen ohne Schreibrecht) und **„Als gelesen
+  markieren“**, Verknüpfung je Chat (`ChatVerknuepfungen.kt`, Bereich
+  „Unterhaltungen“, Teilen-Ziel, langes Drücken aufs Symbol). Kanal wie bisher
+  (`ch.rosenweg4303.messenger.nachrichten`). Andere Plattformen: einfache
+  Meldung der Basis.
+- **Verlaufsanfrage** eines neuen eigenen Geräts: Meldung mit Gerät, Zeit,
+  Schlüssel und **„Bestätigen“/„Ablehnen“** (beide nur entsperrt,
+  `setAuthenticationRequired`). Der Entscheid geht mit Besitzbeweis wie im
+  Fenster der App (`E2eDm.entscheiden`: Challenge, Signatur des
+  Geräteschlüssels) – das geht ohne offene App, der Schlüssel liegt im
+  Schlüsselbund. Zusätzlich: die Anfrage wird frisch beim Server geholt, und
+  nur wenn ihr Schlüssel noch den Fingerabdruck aus der Meldung hat, wird
+  entschieden (sonst Meldung „nichts entschieden, bitte prüfen“). Gezeigt von
+  FCM (`typ=verlaufsanfrage`, neueste offene Anfrage), vom Vordergrund-Dienst
+  und von der App im Hintergrund (`VerlaufsMelder`); in der offenen App fragt
+  weiter das Fenster.
+- **Ausführen:** Ein Knopf legt in Kotlin einen Auftrag in eine Warteschlange
+  (`MeldungAuftraege.kt`, SharedPreferences, verfällt nach 6 h). Eine Engine
+  mit verbundenem `MessengerDienst` nimmt ihn (gesperrt für andere 60 s) und
+  führt ihn über den normalen Weg aus (`auftragAusfuehren`: `senden` mit fester
+  `clientMsgId` – doppelt = einmal; `gelesenMarkieren`: Lesebestätigungen,
+  Zähler 0, `POST …/read`; Notfälle bleiben offen, die bestätigt nur
+  „Verstanden“). Wer: die App oder der Vordergrund-Dienst (`MeldungBruecke`),
+  sonst eine kurze Engine ohne Fenster (`meldungHintergrund` in main.dart,
+  Client-ID `akt_…`, Ablage der App, höchstens 90 s). Ohne Verbindung bleibt
+  der Auftrag liegen, bis eine Engine verbunden ist; geht er nicht (z. B. kein
+  Schreibrecht), zeigt Kotlin „Antwort nicht gesendet“ mit Grund.
+- **Sicherheit:** Chat, Meldung und Person eines Knopfs stehen nur in der
+  Data-URI des PendingIntents (`rosenweg://chat/<convId>/<meldungId>/<konto>/<knopf>`,
+  Verlauf `rosenweg://verlauf/<id>/<konto>/confirm|deny`); „Antworten“ ist
+  veränderlich nur für das RemoteInput-Ergebnis, fillIn kann die URI nicht
+  ändern. Jeder Auftrag gehört der Person, für die die Meldung galt: Kotlin gibt
+  nur Aufträge der angemeldeten Person heraus (`nehmen(konto)`), Dart prüft
+  nochmals; fremde werden still verworfen. Abmelden entfernt Warteschlange,
+  alle Meldungen des Kanals und die Verknüpfungen.
+- **FCM auf Android:** firebase_messaging bekommt keinen Hintergrund-Handler
+  mehr. `NotfallFcm.kt` nimmt jede Datennachricht direkt an und gibt Chats und
+  Verlaufsanfragen an `MeldungKanal.push`: läuft eine Engine mit Dienst, macht
+  sie die Meldung (verbunden: kommt ohnehin über MQTT), sonst die kurze Engine
+  (`goAsync`, höchstens 9 s). Grund: in der Engine von firebase_messaging gibt
+  es die Kanäle der App nicht, also keine Knöpfe.
+
+### Eigene Töne (offene App, alle Plattformen)
+
+Wie die PWA (`beep`, `alarmSound`, `okChime`): `assets/toene/*.wav`, selbst
+erzeugt (`assets/toene/erzeugen.py`, Lizenz der App). `neu` (anderer Chat,
+Ankündigung), `leise` (offener Chat), `alarm` (Notfall; auf Android klingt die
+Sirene aus Kotlin), `ok` (Entwarnung, nach „Verstanden“). Einstellungen „Töne“
+und „Ton im offenen Chat“; Notfall und Entwarnung klingen immer. Kein
+zusätzliches Paket (`lib/plattform/toene.dart`): Android MediaPlayer, iOS
+AudioServices, macOS NSSound, Windows `PlaySoundW` (dart:ffi), Linux
+`paplay`/`pw-play`/`aplay`, Web Audio-Element.
 
 ## Notfall-Alarm (Android)
 
@@ -149,7 +279,7 @@ Aus `messages-rosenweg` (`RosenwegNotfall.kt`, `NotfallActivity.kt`)
 |---|---|---|
 | Alarm | `NotfallAlarm` | Sirene 600–1200 Hz (AudioTrack, `USAGE_ALARM`, 30 s), `lautMachen`/zurück (Alarm-Lautstärke voll, Klingelmodus normal, „Nicht stören“ kurz aus, falls freigegeben), Vibrationsschleife (`USAGE_ALARM`), Bildschirm wecken, Entwarnungs-Zweiklang 660/880 Hz, Kanal `rosenweg_notfall` (`IMPORTANCE_HIGH`, `bypassDnd`, ohne Ton – die Sirene spielt selbst), Meldung `CATEGORY_ALARM`, dauerhaft, Knopf „Verstanden“, Vollbild-Intent nur mit Freigabe (Android 14+, sonst Banner) |
 | Vollbild | `NotfallActivity` | rot, über dem Sperrbildschirm, „Verstanden“; Zurück schliesst nicht |
-| Wiederholung | `NotfallEmpfang` | AlarmManager alle 2 min (genau mit `SCHEDULE_EXACT_ALARM`, sonst `setAndAllowWhileIdle`), höchstens 60 min; Zustand in SharedPreferences (`messenger_notfall`), überlebt das Prozess-Ende. Ersetzt auf Android den Dart-Timer (`notfallSelbstWiederholen: false`) |
+| Wiederholung | `NotfallEmpfang` | AlarmManager alle 2 min (genau mit `SCHEDULE_EXACT_ALARM`, sonst `setAndAllowWhileIdle`), höchstens 60 min; Zustand in SharedPreferences (`messenger_notfall`), überlebt das Prozess-Ende. Ersetzt auf Android den Dart-Timer (`notfallSelbstWiederholen: false`). Vor jeder Wiederholung fragt die App den Server (`GET /api/notfall/stand`, `NotfallKanal.standPruefen`: laufende Engine mit Messenger-Dienst, sonst die Hintergrund-Engine): sind alle Schlüssel des Alarms bestätigt (anderes Gerät), entwarnt, gelöscht oder abgelaufen, antwortet Dart mit `standErledigt` (convId, `start`, gefragte Schlüssel, bestätigte Schlüssel). Kotlin stillt nur, wenn der Alarm noch derselbe ist (`start`), keine Schlüssel dazugekommen sind, alle bestätigt sind und die Antwort innert 6 s kommt (`NotfallStand.darfStillen`); `c:null` u. ä. zählt nie. Die Sirene wartet darauf höchstens 6 s (`goAsync`); ohne Antwort klingelt sie wie bisher |
 | Neustart | `NotfallStart` | BOOT_COMPLETED/MY_PACKAGE_REPLACED: offenen Alarm wieder einplanen, liegengebliebene Bestätigungen senden; nimmt nur diese zwei Aktionen |
 | Sirene-Dienst | `NotfallSirene` | Vordergrund-Dienst `mediaPlayback`, solange die Sirene spielt (Prozess nicht einfrieren) |
 | FCM | `NotfallFcm` | eigener Empfänger für `com.google.android.c2dm.intent.RECEIVE` neben firebase_messaging, `permission="com.google.android.c2dm.permission.SEND"` (nur Google Play darf senden): `notfall=1` oder `notfall-erinnerung` → Alarm; `notfall=0` im Kanal `notfall` → Entwarnung. **Ohne Dart-Isolate** |
@@ -444,27 +574,43 @@ Person (`userId`), wird sie geleert. Im Web bleibt alles nur im Speicher.
 ## Offen / Server
 
 - Notfall (Android): Bestätigt ein anderes eigenes Gerät, während hier weder
-  App noch Vordergrund-Dienst laufen, klingelt der Wecker weiter (bis 60 min
-  oder bis „Verstanden“); der Server hat keine Abfrage „habe ich gelesen“.
+  App noch Vordergrund-Dienst laufen, hört der Wecker spätestens bei der
+  nächsten Wiederholung auf (Abfrage `GET /api/notfall/stand`, braucht den
+  message-store mit diesem Endpunkt; ältere klingeln weiter bis „Verstanden“).
 - Notfall (Android): Ohne Freigabe für Vordergrund-Dienste aus dem Hintergrund
   (Wecker ungenau, Android 14+) kann Android den Prozess während der Sirene
   einfrieren; das Vollbild hält ihn sonst am Leben.
-- Zustellweg: „Kein FCM-Schlüssel am Server“ (503) ist für die App nicht von
-  „Server nicht erreichbar“ zu unterscheiden und schaltet deshalb nicht um.
-
-- Rosenweg Gerät muss `messenger_konto` auch für `ch.rosenweg4303.messenger`
-  beantworten (bisher nur `ch.rosenweg4303.messages`).
+- Rosenweg Gerät (`android-sip-rosenweg`, `AnlageProvider`): `messenger_konto`
+  prüft kein Paket, nur die Signatur-Berechtigung `ch.rosenweg4303.permission.ANLAGE`
+  (bringt das Plugin der Basis mit). Die App läuft unter der applicationId
+  `ch.rosenweg4303.messages` (ersetzt die alte App, namespace bleibt
+  `ch.rosenweg4303.messenger`); damit gelten dort schon Akku-Ausnahme
+  (`AdbSelbst.AKKU_AUSNAHME`), Meldungs-Recht (`Sperre.fremdeRechte`) und
+  „Daten beim Abmelden selbst löschen“ (`Katalog.LOESCHT_SELBST`,
+  `abmeldung/SelbstLoeschen.kt`, Authority `${applicationId}.rosenweg.loeschen`),
+  dazu im Einrichtungsskript der Website „Nicht stören“ und Vollbild.
 - Die Basis gibt keine Geräte-Kennung heraus; die App nimmt eine zufällige
   Kennung (sha256) für `geraet_kennung`.
 - macOS fragt beim ersten Mal nach dem eigenen Schlüsselbund-Eintrag.
-- In der offenen App klingt nur der System-Klick (eigene Töne fehlen noch);
-  Systemmeldungen nutzen den Ton des Systems.
+- Systemmeldungen nutzen den Ton des Systems (eigene Töne nur in der offenen App).
+- Meldungen mit Knöpfen gibt es nur auf Android; iOS und Desktop zeigen die
+  einfache Meldung der Basis (Antippen öffnet den Chat).
+- Liest ein anderes eigenes Gerät einen Chat, bleibt die Meldung hier stehen,
+  bis die App den Chat öffnet.
 - iOS: APNs-Schlüssel fehlt (siehe oben).
-- Web: keine Meldungen bei geschlossenem Tab (FCM-Web-Push fehlt).
+- Web-Push: am message-store müssen `VAPID_PUBLIC_KEY`/`VAPID_PRIVATE_KEY`
+  (wie für die PWA) gesetzt sein, sonst 503 und keine Meldungen bei
+  geschlossenem Tab. Der Webserver muss `/app/<kurzname>/push_sw.js` als
+  JavaScript ausliefern (liegt im Build wie die übrigen Dateien). Abos lassen
+  sich am Server nicht abmelden (kein `DELETE /api/push/subscribe`); sie
+  verschwinden erst beim nächsten Senden (410). Pushes gehen an alle Abos der
+  Person, auch wenn ein Tab offen ist (der Service Worker blendet sie dann aus).
 - Bilder aus der Zwischenablage einfügen (PWA: Einfügen) fehlt: dafür bräuchte es
   ein weiteres Paket (Zwischenablage mit Bildern).
 - Handy: Der Titel oben (AppBar der Detailseite aus `RosenwegMasterDetail`)
   bleibt nach dem Umbenennen bis zum nächsten Öffnen der alte; `detailTitel`
   der Basis ist ein fester Text. Liste und Kopf zeigen den neuen Namen sofort.
-- Die Geräteliste der PWA mit „Verlauf übertragen“ von Hand fehlt; der
-  automatische Abgleich deckt denselben Weg ab.
+- „Meine Geräte“: Ein Gerät entfernen geht nicht – dafür bräuchte der
+  message-store einen Endpunkt (z. B. `DELETE /api/devices/:id` bzw.
+  `POST /api/devices/:id/revoke`: `revoked_at` setzen, eigene Geräte, nicht
+  das anfragende, `keys/<uid>` melden). Die App zeigt dann den Knopf.

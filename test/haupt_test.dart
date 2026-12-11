@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rosenweg_basis/rosenweg_basis.dart';
 import 'package:rosenweg_messenger_app/app.dart';
@@ -11,6 +13,7 @@ import 'package:rosenweg_messenger_app/messenger/ablage/ablage.dart';
 import 'package:rosenweg_messenger_app/messenger/attrappe.dart';
 import 'package:rosenweg_messenger_app/messenger/dienst.dart';
 import 'package:rosenweg_messenger_app/messenger/speicher.dart';
+import 'package:rosenweg_messenger_app/plattform/selbst_loeschen.dart';
 import 'package:rosenweg_messenger_app/seiten/einstellungen.dart';
 import 'package:rosenweg_messenger_app/seiten/gespraech.dart';
 import 'package:rosenweg_messenger_app/seiten/haupt.dart';
@@ -50,6 +53,30 @@ void main() {
     d.dispose();
     await t.pump(const Duration(seconds: 2));
   }
+
+  testWidgets('Abmelden am geteilten Telefon: Kotlin ruft vorLoeschen, die offene App vergisst alles', (t) async {
+    await zeigen(t, const Size(412, 860));
+    expect(find.text('Bewohner'), findsOneWidget);
+    // Futures des Dienstes leben in der Test-Zone: abwechselnd echt warten und pumpen
+    Future<Object?> rufen(String m) async {
+      Object? r;
+      unawaited(SelbstLoeschen.behandeln(MethodCall(m)).then((v) => r = v));
+      for (var i = 0; i < 40 && r == null; i++) {
+        await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+        await t.pump(const Duration(milliseconds: 50));
+      }
+      return r;
+    }
+
+    expect(await rufen('vorLoeschen'), isTrue);
+    await t.pumpAndSettle();
+    expect(d.stand, DienstStand.keinZugang);
+    expect(d.speicher.gespraeche, isEmpty);
+    expect(find.text('Bewohner'), findsNothing, reason: 'keine Chats der vorigen Person mehr');
+    expect(await rufen('nachLoeschen'), isTrue);
+    await ende(t);
+    SelbstLoeschen.zuruecksetzen();
+  });
 
   testWidgets('Handy: Chatliste, Chat oeffnen, senden mit Haekchen', (t) async {
     await zeigen(t, const Size(412, 860));

@@ -18,7 +18,9 @@ import 'package:flutter/services.dart';
 import 'package:rosenweg_basis/rosenweg_basis.dart' show Protokoll;
 
 import '../messenger/dienst.dart';
+import '../messenger/notfall_stand.dart';
 import '../messenger/protokoll.dart';
+import '../messenger/store_api.dart';
 
 /// Was die Hinweise vom Alarm in Kotlin brauchen (Tests: Attrappe).
 abstract class NotfallNativ {
@@ -32,6 +34,31 @@ abstract class NotfallNativ {
 
   /// Schon bestaetigt oder entwarnt (dann nicht nochmals alarmieren)?
   Future<bool> istBekannt(Gespraech g, Nachricht n);
+}
+
+/// Offener Alarm, dessen Stand beim Server zu pruefen ist (vor einer Wiederholung):
+/// [start] des Alarms und alle seine Schluessel (`c:<clientMsgId>`, `s:<serverId>`).
+typedef NotfallPruefung = ({String convId, int start, List<String> schluessel});
+
+/// Rueckweg nach Kotlin (`standErledigt`): dieselben Werte plus die bestaetigten Schluessel.
+typedef NotfallStandMelden = Future<bool> Function(NotfallPruefung p, List<String> bestaetigt);
+
+/// Beim Server nachfragen, je Schluessel. Nur wenn ALLE erledigt sind (bestaetigt auf einem
+/// anderen Geraet, entwarnt, geloescht, abgelaufen), geht die Antwort an Kotlin; Kotlin prueft
+/// sie nochmals gegen den offenen Alarm (start, Schluessel, Frist) und stillt nur dann.
+/// Unbrauchbare Schluessel (leer, `c:null`) zaehlen nie als bestaetigt.
+/// -> true = Kotlin hat den Alarm gestillt.
+Future<bool> notfallStandPruefen(StoreApi api, NotfallPruefung p, {NotfallStandMelden? melden}) async {
+  if (p.schluessel.isEmpty) return false;
+  final bestaetigt = <String>[];
+  for (final k in p.schluessel) {
+    final cmid = k.startsWith('c:') && k.length > 2 && k != 'c:null' ? k.substring(2) : null;
+    final sid = k.startsWith('s:') ? int.tryParse(k.substring(2)) : null;
+    if (cmid == null && sid == null) return false;
+    if (!await notfallErledigt(api, convId: p.convId, clientMsgId: cmid, serverId: sid)) return false;
+    bestaetigt.add(k);
+  }
+  return (melden ?? NotfallAndroid.standErledigt)(p, bestaetigt);
 }
 
 /// Eine Lesebestaetigung aus der Warteschlange.
@@ -104,15 +131,35 @@ class NotfallAndroid implements NotfallNativ {
 
   static Future<void> erledigt(String schluessel) => _rufen<bool>('erledigt', {'schluessel': schluessel});
 
-  /// Hintergrund-Engine: was zu tun ist (Text holen, Bestaetigungen senden).
-  static Future<({Map<String, dynamic>? text, List<NotfallQuittung> quittungen})> auftrag() async {
+  /// Hintergrund-Engine: was zu tun ist (Stand pruefen, Text holen, Bestaetigungen senden).
+  static Future<({Map<String, dynamic>? text, List<NotfallQuittung> quittungen, NotfallPruefung? pruefen})> auftrag() async {
     final m = await _rufen<Map<Object?, Object?>>('auftrag');
     final t = m?['text'];
     return (
       text: t is Map ? {for (final e in t.entries) '${e.key}': e.value} : null,
       quittungen: _quittungen(m?['quittungen'] as List<Object?>?),
+      pruefen: pruefungAus(m?['pruefen']),
     );
   }
+
+  /// Auftrag „Stand pruefen“ aus Kotlin (`{convId, start, schluessel}`); unvollstaendig → null.
+  static NotfallPruefung? pruefungAus(Object? p) {
+    if (p is! Map || p['convId'] is! String || (p['convId'] as String).isEmpty) return null;
+    final start = p['start'];
+    final s = p['schluessel'];
+    if (start is! num || s is! List || s.isEmpty || s.any((k) => k is! String)) return null;
+    return (convId: p['convId'] as String, start: start.toInt(), schluessel: s.cast<String>().toList());
+  }
+
+  /// Antwort an Kotlin; Kotlin entscheidet (NotfallStand.darfStillen). -> gestillt?
+  static Future<bool> standErledigt(NotfallPruefung p, List<String> bestaetigt) async =>
+      await _rufen<bool>('standErledigt', {
+        'convId': p.convId,
+        'start': p.start,
+        'schluessel': p.schluessel,
+        'bestaetigt': bestaetigt,
+      }) ??
+      false;
 
   static Future<void> textSetzen({required String convId, required String titel, required String text}) =>
       _rufen<bool>('text', {'convId': convId, 'titel': titel, 'absender': '', 'text': text});
@@ -146,6 +193,10 @@ class NotfallBruecke {
     if (!NotfallAndroid.moeglich) return;
     NotfallAndroid.kanal.setMethodCallHandler((c) async {
       if (c.method == 'quittungenSenden') unawaited(senden());
+      if (c.method == 'standPruefen') {
+        final p = NotfallAndroid.pruefungAus(c.arguments);
+        if (p != null) unawaited(notfallStandPruefen(dienst.api, p));
+      }
       return null;
     });
     dienst.addListener(_stand);
