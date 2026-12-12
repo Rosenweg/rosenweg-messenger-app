@@ -349,6 +349,10 @@ SMS-App einrichten“, auch in den Einstellungen). Auf privaten Handys schaltet
 `SmsModus.abgleichen` alle SMS-Bausteine per PackageManager aus (die App steht
 dann nicht in der Auswahl der SMS-Apps); ist sie dort noch Standard-SMS-App,
 kommen ein Band und eine Systemmeldung mit dem Weg zu den Standard-Apps.
+Privat gibt die App ab Android 13 auch SMS-, Kontakte-, Telefonstatus- und
+Mikrofonrecht zurück (`revokeSelfPermissionsOnKill`, wirkt beim nächsten Ende
+des Prozesses); Android 8–12 kann das nicht, dort bleiben die Rechte stehen,
+werden aber nicht benutzt.
 Abgleich beim Start, nach Neustart/Update, beim Wechsel der SMS-App und alle
 30 Minuten. Web, Desktop und iOS: `SmsPlattform.moeglich` ist false, es wird
 nichts gerufen.

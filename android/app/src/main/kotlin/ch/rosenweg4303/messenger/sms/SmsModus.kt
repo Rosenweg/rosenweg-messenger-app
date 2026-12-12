@@ -32,6 +32,11 @@ import ch.rosenweg4303.messenger.R
  *   Ist sie (aus einer frueheren Version) noch Standard-SMS-App, kommt ein
  *   Hinweis mit dem Weg zu "Standard-Apps" - die Rolle kann eine App nicht
  *   selbst abgeben. SMS werden nie geloescht.
+ * - Privat gibt die App ausserdem SMS-, Kontakte-, Telefonstatus- und
+ *   Mikrofonrecht zurueck (frueher auf einem geteilten Telefon erteilt), ab
+ *   Android 13 (revokeSelfPermissionsOnKill, wirkt beim naechsten Ende des
+ *   Prozesses). Aeltere Android-Versionen koennen das nicht; dort bleiben die
+ *   Rechte stehen, werden aber nicht benutzt (Bausteine aus).
  *
  * Abgleich: Start der App, Neustart/Update, Wechsel der Standard-SMS-App und
  * alle 30 Minuten (Rosenweg Geraet kann nachtraeglich kommen oder gehen).
@@ -106,8 +111,33 @@ object SmsModus {
             }
         }
         rolleHinweis(c, !an && istStandardSmsApp(c))
+        if (!an) rechteZurueckgeben(c)
         weckerStellen(c)
         return an
+    }
+
+    /** Nur auf geteilten Telefonen gebraucht (SMS/MMS, Namen zu Nummern, MMS-Sprachnachricht). */
+    private val NUR_GETEILT = listOf(
+        android.Manifest.permission.READ_SMS,
+        android.Manifest.permission.SEND_SMS,
+        android.Manifest.permission.RECEIVE_SMS,
+        android.Manifest.permission.RECEIVE_MMS,
+        android.Manifest.permission.RECEIVE_WAP_PUSH,
+        android.Manifest.permission.READ_PHONE_STATE,
+        android.Manifest.permission.READ_CONTACTS,
+        android.Manifest.permission.RECORD_AUDIO,
+    )
+
+    private fun rechteZurueckgeben(c: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val erteilt = NUR_GETEILT.filter { c.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
+        if (erteilt.isEmpty()) return
+        try {
+            c.revokeSelfPermissionsOnKill(erteilt)
+            Log.i(TAG, "Rechte zurueck: ${erteilt.size}")
+        } catch (e: Exception) {
+            Log.w(TAG, "Rechte zurueckgeben: ${e.javaClass.simpleName}")
+        }
     }
 
     val standardAppsEinstellung: Intent
