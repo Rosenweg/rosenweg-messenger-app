@@ -19,12 +19,17 @@ val rosenwegPlay = findProperty("rosenwegPlay")?.toString() == "true"
 
 android {
     namespace = "ch.rosenweg4303.messenger"
-    compileSdk = flutter.compileSdkVersion
+    // 37.2 statt flutter.compileSdkVersion (36): commons-rosenweg (über rosenweg_basis) zieht androidx core 1.19 / Compose 1.13, die mindestens 37.1 verlangen
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
+        sourceCompatibility = JavaVersion.VERSION_25
+        targetCompatibility = JavaVersion.VERSION_25
         // rosenweg_basis ab 0.8: flutter_local_notifications (Benachrichtigung) braucht es
         isCoreLibraryDesugaringEnabled = true
     }
@@ -80,7 +85,7 @@ android {
 
 kotlin {
     compilerOptions {
-        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_25
     }
 }
 
