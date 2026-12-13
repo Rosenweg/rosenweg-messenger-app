@@ -71,6 +71,9 @@ jobs:
       # Anmeldung der Website; rosenweg-basis docs/web.md). Kurzname = app ohne
       # "rosenweg-", sonst web_name: setzen.
       web: true
+      # tray_manager 0.5 braucht die AppIndicator-Header; rosenweg-basis installiert sie seit
+      # tray_manager 0.9 (rosenweg_basis v0.18.0) nicht mehr. Mit dem Umstieg auf v0.18.0 entfernen.
+      systempakete: libayatana-appindicator3-dev
       veroeffentlichen: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.veroeffentlichen)) }}
       # Web-Seite, die die App auf den Stationen ersetzt (Kennung aus
       # /api/stations/<id>/apps, z. B. rosenweg-salz). Gesetzt: nach jedem
