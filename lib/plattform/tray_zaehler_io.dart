@@ -10,12 +10,13 @@ Future<void> trayUngelesen(String name, int gesamt) async {
   if (!(Platform.isLinux || Platform.isMacOS || Platform.isWindows)) return;
   if (DesktopMeldungen.aktuell?.an.value != true || gesamt == _zuletzt) return;
   _zuletzt = gesamt;
+  // Das Symbol legt rosenweg_basis an (TrayDienst); hier nur Hinweis und Zahl.
   try {
-    await trayManager.setToolTip(gesamt == 0 ? name : '$name – $gesamt ungelesen');
+    for (final symbol in TrayManager.instance.getAll()) {
+      symbol.setTooltip(gesamt == 0 ? name : '$name – $gesamt ungelesen');
+      if (Platform.isMacOS || Platform.isLinux) {
+        symbol.setTitle(gesamt == 0 ? '' : '$gesamt');
+      }
+    }
   } catch (_) {}
-  if (Platform.isMacOS || Platform.isLinux) {
-    try {
-      await trayManager.setTitle(gesamt == 0 ? '' : '$gesamt');
-    } catch (_) {}
-  }
 }

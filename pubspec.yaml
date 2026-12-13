@@ -5,7 +5,7 @@ publish_to: 'none'
 # version: x.y.z+Baunummer. Ein Merge auf main mit einer NEUEN Version (Tag
 # vx.y.z gibt es noch nicht) baut alle Plattformen und veroeffentlicht sie
 # (GitHub-Release, /apps). Unveraenderte Version = nur CI, kein Release.
-version: 2.1.6+83
+version: 2.1.7+84
 
 environment:
   sdk: ^3.13.4
@@ -13,6 +13,7 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  material_ui: ^1.13.0
   # Sprache der App (Deutsch/Englisch) fuer Flutters eigene Texte; Teil des
   # Flutter-SDK, schon ueber rosenweg_basis im Lock.
   flutter_localizations:
@@ -26,7 +27,7 @@ dependencies:
     git:
       url: https://github.com/Rosenweg/rosenweg-basis.git
       # fester Tag (Zustellweg, Rosenweg/rosenweg-basis#92); neue Basis = neuer Tag
-      ref: v0.17.0
+      ref: v0.19.0
   # Messenger (Stufe 1a): MQTT ueber WSS mit dem Messenger-JWT, REST am
   # message-store und der Website (Zugang), lokaler Speicher im App-Ordner.
   # Gleiche Versionen wie in rosenweg_basis (kein zusaetzliches Paket).
@@ -47,7 +48,7 @@ dependencies:
   firebase_core: ^5.2.0
   firebase_messaging: ^17.1.0
   flutter_local_notifications: ">=22.3.3 <23.0.0"
-  tray_manager: ^0.5.3
+  tray_manager: ^0.9.2
 
 dev_dependencies:
   flutter_test:
