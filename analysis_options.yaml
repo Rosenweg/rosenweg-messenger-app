@@ -10,6 +10,13 @@
 include: package:flutter_lints/flutter.yaml
 
 analyzer:
+  errors:
+    # Voruebergehend (13.12.2026): Flutter 3.50 erklaert package:flutter/material.dart fuer
+    # veraltet. Der Messenger und rosenweg_basis bauen noch darauf; material_ui hat eigene,
+    # nicht austauschbare Typen. Mit rosenweg_basis v0.18.0 alle Importe auf
+    # package:material_ui/material_ui.dart umstellen und diese Ausnahme entfernen
+    # (wie rosenweg-passwort 7a5b1d6).
+    deprecated_member_use: ignore
   exclude:
     - build/**
     - android/**
