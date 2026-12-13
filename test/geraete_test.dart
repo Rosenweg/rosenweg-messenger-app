@@ -4,7 +4,7 @@
 // Warnung, wenn der Browser den Speicher nicht dauerhaft haelt.
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rosenweg_basis/rosenweg_basis.dart';
 import 'package:rosenweg_messenger_app/messenger/ablage/ablage.dart';

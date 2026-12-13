@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Issue #15, Punkt 6: Darstellung (Thema, Schrift, Datum/Zeit, Sprache) und App-Sperre.
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rosenweg_basis/rosenweg_basis.dart';
 import 'package:rosenweg_messenger_app/app.dart';

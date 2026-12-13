@@ -6,7 +6,7 @@
 /// zeigen Initialen, Gruppen das Rosenweg-Logo, Kanaele ihr Symbol.
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../messenger/dienst.dart';
 import '../messenger/protokoll.dart';

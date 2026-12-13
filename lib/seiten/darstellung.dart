@@ -11,7 +11,7 @@ library;
 
 import 'dart:ui' show PlatformDispatcher;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:rosenweg_basis/rosenweg_basis.dart';
 
 /// Hell, dunkel oder wie das System; „Schwarz“ = dunkel mit schwarzem Grund
