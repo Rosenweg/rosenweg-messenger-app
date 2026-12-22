@@ -124,11 +124,13 @@ geteilte Telefone gibt es weiter als APK über Rosenweg /apps.
 
 ## Firebase / FCM
 
-Bisher eigenes Firebase-Projekt `rosenweg-messenger` (`android/app/google-services.json`,
-`ios/Runner/GoogleService-Info.plist`). Neu gibt es das gemeinsame Projekt
-`rosenweg-4303` („Rosenweg“) für alle Apps; Umstellung siehe PR-Beschreibung
-(Konfiguration und Server-Schlüssel gleichzeitig wechseln). Keine Änderung an
-den Berechtigungen.
+Seit 2.1.10 das gemeinsame Firebase-Projekt `rosenweg-4303` („Rosenweg“) für alle
+Rosenweg-Apps (`android/app/google-services.json`, `ios/Runner/GoogleService-Info.plist`;
+vorher das eigene Projekt `rosenweg-messenger`). Nach dem Update gibt Firebase ein
+neues Token aus, die App meldet es wie gewohnt beim message-store an. Der Server
+(rosenweg-messenger `message-store/fcm.js`) sendet zuerst über das gemeinsame
+Projekt und nimmt für Geräte mit alter Version den alten Schlüssel. Keine Änderung
+an den Berechtigungen.
 
 Möglich, aber nicht angeschlossen: ein FCM-Topic `rosenweg-notfall` im
 gemeinsamen Projekt, das alle Rosenweg-Apps abonnieren, damit ein Notfall auch

@@ -6,7 +6,7 @@ plugins {
     id("com.google.gms.google-services") apply false
 }
 
-// FCM (Firebase-Projekt rosenweg-messenger): oeffentliche Client-Angaben in
+// FCM (gemeinsames Firebase-Projekt rosenweg-4303): oeffentliche Client-Angaben in
 // google-services.json. Fehlt die Datei (z. B. in einem Fork), baut die App
 // ohne FCM; der Messenger laeuft dann ueber MQTT (offen bzw. Vordergrund-Dienst).
 if (file("google-services.json").exists()) {
