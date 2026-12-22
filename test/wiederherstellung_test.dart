@@ -2,8 +2,11 @@
 // hinterlegen und Geraet bestaetigen gegen die Attrappe (Signaturen mit
 // libsodium geprueft), Pflicht nur wo sie niemanden aussperrt, Seiten.
 import 'dart:convert';
-import 'dart:typed_data';
+import 'dart:io';
+import 'dart:ui' as ui;
 
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rosenweg_basis/rosenweg_basis.dart';
@@ -334,5 +337,101 @@ void main() {
       final pdf = await codeBlatt(code: neuerCode(k).text, name: 'Hans Beispiel', datum: DateTime(2026, 12, 22, 15));
       expect(utf8.decode(pdf.sublist(0, 5)), '%PDF-');
     });
+  });
+
+  // Bildschirmfotos der Code-Seiten mit der Attrappe (nur auf Wunsch, wie bildschirmfoto_test.dart):
+  //   RW_FOTO=$HOME/Downloads flutter test test/wiederherstellung_test.dart --plain-name Fotos
+  group('Fotos', () {
+    final ziel = Platform.environment['RW_FOTO'];
+    tearDown(() => d.dispose());
+
+    Future<void> schriften() async {
+      final ordner = Directory('${Platform.environment['FLUTTER_ROOT'] ?? File(Platform.resolvedExecutable).parent.parent.parent.parent.parent.parent.path}/bin/cache/artifacts/material_fonts');
+      Future<void> laden(String familie, List<String> dateien) async {
+        final l = FontLoader(familie);
+        for (final x in dateien) {
+          l.addFont(Future.value(ByteData.sublistView(File('${ordner.path}/$x').readAsBytesSync())));
+        }
+        await l.load();
+      }
+
+      await laden('Roboto', ['Roboto-Regular.ttf', 'Roboto-Medium.ttf', 'Roboto-Bold.ttf']);
+      await laden('MaterialIcons', ['MaterialIcons-Regular.otf']);
+      await laden('monospace', ['Roboto-Bold.ttf']);   // nur fuers Foto: im Test gibt es keine Festbreitenschrift
+    }
+
+    Future<void> foto(WidgetTester t, String datei) async {
+      final rb = t.renderObject<RenderRepaintBoundary>(find.byType(RepaintBoundary).first);
+      final bild = await t.runAsync(() => rb.toImage(pixelRatio: 2));
+      final png = await t.runAsync(() => bild!.toByteData(format: ui.ImageByteFormat.png));
+      File('$ziel/$datei').writeAsBytesSync(png!.buffer.asUint8List());
+    }
+
+    Future<void> echt(WidgetTester t, [int ms = 300]) async {
+      await t.runAsync(() => warten(ms));
+      await t.pumpAndSettle();
+    }
+
+    Widget rahmen(Widget seite) => RepaintBoundary(child: MaterialApp(debugShowCheckedModeBanner: false, theme: rosenwegThema(Brightness.light), home: seite));
+
+    testWidgets('Fotos', (t) async {
+      await t.runAsync(schriften);
+      t.view.physicalSize = const Size(412, 860) * 2;
+      t.view.devicePixelRatio = 2;
+      addTearDown(t.view.reset);
+      await t.runAsync(starten);
+      server.codeGeraet = (kannErzeugen: true, vertraut: true);
+      await t.runAsync(e2e.abgleichen);
+      // 1–4: Pflichtseite, Code, Kontrolle, fertig
+      await t.pumpWidget(rahmen(CodeErzeugenSeite(dienst: d, e2e: e2e, pflicht: true, krypto: () async => k)));
+      await t.pumpAndSettle();
+      await foto(t, 'code-1-pflicht.png');
+      await t.tap(find.byKey(const Key('code-erzeugen')));
+      await echt(t);
+      final code = t.widget<SelectableText>(find.byKey(const Key('neuer-code'))).data!;
+      await foto(t, 'code-2-anzeigen.png');
+      File('$ziel/code-blatt.pdf').writeAsBytesSync((await t.runAsync(() => codeBlatt(code: code, name: 'Hans Beispiel', datum: DateTime(2026, 12, 22, 18))))!);
+      await t.tap(find.byKey(const Key('code-weiter')));
+      await t.pumpAndSettle();
+      final g = code.split('-');
+      await t.enterText(find.byKey(const Key('code-gruppe-a')), g[kontrollGruppen[0]]);
+      await t.enterText(find.byKey(const Key('code-gruppe-b')), 'XXXX');
+      await t.tap(find.byKey(const Key('code-hinterlegen')));
+      await echt(t);
+      await foto(t, 'code-3-kontrolle-falsch.png');
+      await t.enterText(find.byKey(const Key('code-gruppe-b')), g[kontrollGruppen[1]]);
+      await t.tap(find.byKey(const Key('code-hinterlegen')));
+      await echt(t);
+      await foto(t, 'code-4-fertig.png');
+      // 5: Meine Geraete auf dem bestaetigten Geraet
+      await t.pumpWidget(rahmen(GeraeteSeite(dienst: d)));
+      await echt(t);
+      await t.ensureVisible(find.byKey(const Key('code-stand')));
+      await t.pumpAndSettle();
+      await foto(t, 'code-5-meine-geraete-bestaetigt.png');
+      // 6–8: neues, nicht bestaetigtes Geraet: Abschnitt, Eingabe (falsch), bestaetigt
+      server.codeGeraet = (kannErzeugen: false, vertraut: false);
+      await t.pumpWidget(const SizedBox());
+      await t.pumpWidget(rahmen(GeraeteSeite(dienst: d)));
+      await echt(t);
+      await t.ensureVisible(find.byKey(const Key('code-eingeben')));
+      await t.pumpAndSettle();
+      await foto(t, 'code-6-meine-geraete-neues-geraet.png');
+      server.codePruefer = (c, nonce, sig) =>
+          edOk(c['sigPubkey'] as String, bestaetigenText(userId: '7', deviceId: 'dev_test', keyHash: schluesselHash(eigenerSchluessel()), nonce: nonce), sig);
+      await t.tap(find.byKey(const Key('code-eingeben')));
+      await t.pumpAndSettle();
+      await t.enterText(find.byKey(const Key('code-eingabe')), neuerCode(k).text);
+      await t.tap(find.byKey(const Key('code-bestaetigen')));
+      await echt(t, 800);
+      await foto(t, 'code-7-eingeben-falscher-code.png');
+      await t.enterText(find.byKey(const Key('code-eingabe')), code);
+      await t.tap(find.byKey(const Key('code-bestaetigen')));
+      await echt(t, 800);
+      await foto(t, 'code-8-bestaetigt.png');
+      await t.pump(const Duration(seconds: 2));
+      await echt(t);
+      await t.pumpWidget(const SizedBox());
+    }, skip: ziel == null);
   });
 }

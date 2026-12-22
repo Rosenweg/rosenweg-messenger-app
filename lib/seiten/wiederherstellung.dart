@@ -36,7 +36,13 @@ Future<Uint8List> codeBlatt({required String code, required String name, require
       pw.Container(
         padding: const pw.EdgeInsets.symmetric(vertical: 20, horizontal: 16),
         decoration: pw.BoxDecoration(border: pw.Border.all(width: 2), borderRadius: pw.BorderRadius.circular(8)),
-        child: pw.Center(child: pw.Text(code, style: pw.TextStyle(font: pw.Font.courierBold(), fontSize: 22, letterSpacing: 1))),
+        // zwei Zeilen zu 4 und 3 Gruppen: nie mitten in einer Gruppe umbrechen
+        child: pw.Center(
+          child: pw.Column(children: [
+            for (final zeile in [code.split('-').take(4).join('-'), code.split('-').skip(4).join('-')])
+              pw.Text(zeile, style: pw.TextStyle(font: pw.Font.courierBold(), fontSize: 24, letterSpacing: 1)),
+          ]),
+        ),
       ),
       pw.SizedBox(height: 28),
       pw.Text('Wozu?', style: pw.TextStyle(fontWeight: pw.FontWeight.bold)),
@@ -227,8 +233,13 @@ class _CodeErzeugenState extends State<CodeErzeugenSeite> {
       Semantics(
         label: 'Wiederherstellungscode: ${c.text}',
         child: ExcludeSemantics(
-          child: SelectableText(c.text,
-              key: const Key('neuer-code'), style: const TextStyle(fontFamily: 'monospace', fontSize: 20, fontWeight: FontWeight.bold)),
+          // eine Zeile, auf schmalen Schirmen verkleinert: nie mitten in einer Gruppe umbrechen
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: SelectableText(c.text,
+                key: const Key('neuer-code'), maxLines: 1, style: const TextStyle(fontFamily: 'monospace', fontSize: 20, fontWeight: FontWeight.bold)),
+          ),
         ),
       ),
       const SizedBox(height: 12),
