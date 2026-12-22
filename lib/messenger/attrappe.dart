@@ -163,6 +163,9 @@ class AttrappeServer {
   Map<String, dynamic>? code;
   final codeAufrufe = <Map<String, dynamic>>[];
 
+  /// Was `DELETE /api/devices/:id` mitbekam (Beleg zum Loeschen des Codes).
+  final entfernBelege = <Map<String, dynamic>>[];
+
   /// Prueft die Signatur von `POST /api/recovery/trust` (Tests: mit libsodium
   /// gegen den hinterlegten Schluessel); false = 403 „bad signature“.
   bool Function(Map<String, dynamic> code, String nonce, String signature)? codePruefer;
@@ -476,7 +479,14 @@ class AttrappeStore implements StoreApi {
         s.pushAbos.removeWhere((a) => a['deviceId'] == w[2]);
         s.backfill.remove(w[2]);
         s.anBroker?.call('keys/${s.ich}', jsonEncode({'deviceId': w[2], 'revoked': true, 'ts': DateTime.now().millisecondsSinceEpoch}));
-        return {'ok': true, 'deviceId': w[2], 'revoked': true, 'schon': schon};
+        s.entfernBelege.add(b.cast<String, dynamic>());
+        String? codeStand;
+        if (s.code != null && s.code!['deviceId'] == w[2]) {
+          // wie der Server: nur mit Beleg eines anderen bestaetigten Geraets (Signatur prueft der echte Server)
+          codeStand = b['nonce'] == 'nonce-remove' && b['byDeviceId'] != w[2] && b['signature'] is String ? 'deleted' : 'kept';
+          if (codeStand == 'deleted') s.code = null;
+        }
+        return {'ok': true, 'deviceId': w[2], 'revoked': true, 'schon': schon, 'recoveryCode': ?codeStand};
       case ('GET', 'keys'):
         return {'userId': w[2], 'keys': [...?s.geraete[w[2]]?.where((d) => d['revoked_at'] == null)]};
       case ('GET', 'notfall') when w.length == 3 && w[2] == 'stand':
@@ -541,6 +551,10 @@ class AttrappeStore implements StoreApi {
         if (b['purpose'] == 'set') {
           if (!g.kannErzeugen) throw ApiFehler(403, 'not a trusted device', {'error': 'not a trusted device'});
           return {'nonce': 'nonce-set', 'fingerprint': ''};
+        }
+        if (b['purpose'] == 'remove') {
+          if (!g.kannErzeugen) throw ApiFehler(403, 'not a trusted device', {'error': 'not a trusted device'});
+          return {'nonce': 'nonce-remove'};
         }
         if (s.code == null) throw ApiFehler(404, 'no recovery code', {'error': 'no recovery code'});
         if (g.vertraut) throw ApiFehler(409, 'already trusted', {'error': 'already trusted'});

@@ -734,8 +734,29 @@ class E2eDm extends ChangeNotifier implements DmVerschluesselung {
     if (g.diesesGeraet || g.deviceId == u.geraetId || g.verlaufPostfach) {
       throw UebertragungAbgelehnt('Dieses Gerät lässt sich hier nicht entfernen. Zum Entfernen bitte abmelden.');
     }
-    await u.api.json('DELETE', '/api/devices/${Uri.encodeComponent(g.deviceId)}');
+    // Hat das entfernte Geraet den Wiederherstellungscode erzeugt, loescht der Server ihn nur, wenn ein bestaetigtes
+    // Geraet das Entfernen unterschreibt (blosses Login reicht nicht). Geht das nicht, wird trotzdem entfernt.
+    Map<String, dynamic>? beleg;
+    final uid = u.eigeneId;
+    if (uid != null && _sig != null && codeStand?.vorhanden == true && codeStand?.kannErzeugen == true) {
+      try {
+        final ch = await u.api.json('POST', '/api/recovery/challenge', {'deviceId': u.geraetId, 'purpose': 'remove'});
+        if (ch is Map && ch['nonce'] is String) {
+          final text = wh.entfernenText(userId: uid, byDeviceId: u.geraetId, deviceId: g.deviceId, nonce: ch['nonce'] as String);
+          beleg = {'byDeviceId': u.geraetId, 'nonce': ch['nonce'], 'signature': b64(_sig!.signieren(utf8.encode(text))), 'sigFormat': 'p1363'};
+        }
+      } on ApiFehler catch (_) {
+        // aelterer Server, nicht (mehr) bestaetigt, zu viele Versuche: ohne Beleg entfernen, der Code bleibt
+      }
+    }
+    final r = await u.api.json('DELETE', '/api/devices/${Uri.encodeComponent(g.deviceId)}', beleg);
     _schluesselCache.clear();
+    final code = r is Map ? r['recoveryCode'] : null;
+    if (code == 'deleted' || code == 'kept') {
+      final m = wh.codeMeldung(code == 'deleted' ? 'removed' : 'kept');
+      if (m != null) _hinweisen('${m.titel}. ${m.text}');
+      await codeStandLaden().then((_) {}, onError: (Object _) {});
+    }
   }
 
   /// Eigene angemeldete Geraete (`GET /api/link/devices`), dieses zuerst.

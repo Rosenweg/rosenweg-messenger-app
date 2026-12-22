@@ -177,7 +177,7 @@ const standardMem = 64 * 1024 * 1024;
       ),
     'kept' => (
         titel: 'Wiederherstellungscode prüfen',
-        text: 'Das Gerät, das deinen Code erzeugt hat, wurde entfernt. Er gilt weiter, weil kein anderes bestätigtes Gerät da ist. Erzeuge danach einen neuen Code.',
+        text: 'Das Gerät, das deinen Code erzeugt hat, wurde entfernt. Der Code gilt aber weiter. Erzeuge jetzt auf einem bestätigten Gerät einen neuen – erst dann ist der alte ungültig.',
       ),
     _ => null,
   };
@@ -198,6 +198,11 @@ String hinterlegenText({
 /// Wie `bestaetigenText` in message-store/recovery.js.
 String bestaetigenText({required String userId, required String deviceId, required String keyHash, required String nonce}) =>
     ['rw-recovery-trust-v1', userId, deviceId, keyHash, nonce].join('|');
+
+/// Wie `entfernenText` in message-store/recovery.js: ein bestätigtes Gerät entfernt
+/// ein anderes und will dessen Code mit löschen.
+String entfernenText({required String userId, required String byDeviceId, required String deviceId, required String nonce}) =>
+    ['rw-recovery-remove-v1', userId, byDeviceId, deviceId, nonce].join('|');
 
 /// Wie `schluesselHash` in message-store/recovery.js: voller SHA-256 (hex) über
 /// den Geräteschlüssel als Text, genau wie er beim Server angemeldet ist.

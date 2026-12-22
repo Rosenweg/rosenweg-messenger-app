@@ -207,6 +207,34 @@ void main() {
       await warten(50);
     });
 
+    test('Gerät entfernen, das den Code erzeugt hat: bestätigtes Gerät unterschreibt, sonst bleibt der Code', () async {
+      await starten();
+      server.codeGeraet = (kannErzeugen: true, vertraut: true);
+      await e2e.codeHinterlegen(k, neuerCode(k));
+      // der Code stammt vom (verlorenen) alten Handy
+      server.geraete['7']!.add({'device_id': 'dev_alt', 'pubkey': eigenerSchluessel(), 'label': 'Altes Handy', 'revoked_at': null});
+      server.code!['deviceId'] = 'dev_alt';
+      final alt = (await e2e.eigeneGeraete()).firstWhere((g) => g.deviceId == 'dev_alt');
+      await e2e.geraetEntfernen(alt);
+      final b = server.entfernBelege.single;
+      expect([b['byDeviceId'], b['nonce'], b['sigFormat']], ['dev_test', 'nonce-remove', 'p1363']);
+      expect(base64.decode(b['signature'] as String), hasLength(64));
+      expect(entfernenText(userId: '7', byDeviceId: 'dev_test', deviceId: 'dev_alt', nonce: 'n'), 'rw-recovery-remove-v1|7|dev_test|dev_alt|n');
+      expect(server.code, isNull);
+      expect(e2e.hinweis, contains('Wiederherstellungscode gelöscht'));
+      expect(e2e.codeFehlt, isTrue, reason: 'Pflicht: gleich einen neuen erzeugen');
+      // nicht bestätigtes Gerät: entfernt trotzdem, ohne Beleg – der Code bleibt, mit Warnung
+      await e2e.codeHinterlegen(k, neuerCode(k));
+      server.geraete['7']!.add({'device_id': 'dev_alt2', 'pubkey': eigenerSchluessel(), 'label': 'Tablet', 'revoked_at': null});
+      server.code!['deviceId'] = 'dev_alt2';
+      server.codeGeraet = (kannErzeugen: false, vertraut: false);
+      await e2e.abgleichen();
+      await e2e.geraetEntfernen((await e2e.eigeneGeraete()).firstWhere((g) => g.deviceId == 'dev_alt2'));
+      expect(server.entfernBelege.last, isEmpty);
+      expect(server.code, isNotNull);
+      expect(e2e.hinweis, contains('Wiederherstellungscode prüfen'));
+    });
+
     test('Server nennt zu schwache Parameter: abgelehnt, nichts gesendet', () async {
       await starten();
       server
