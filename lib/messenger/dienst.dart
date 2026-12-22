@@ -446,6 +446,7 @@ class MessengerDienst extends ChangeNotifier {
         }
       case InboxArt.verlaufsAnfrage:
       case InboxArt.verlaufsEntscheid:
+      case InboxArt.code:
         dm.inbox(ev.art, j);
       case InboxArt.gespraeche:
         // Chat-Liste geaendert: neues Token (traegt die Topics), Liste, neu verbinden

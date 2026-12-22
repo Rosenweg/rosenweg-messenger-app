@@ -568,6 +568,9 @@ enum InboxArt {
 
   /// Entscheid ueber eine Verlaufsanfrage (Stufe 1b).
   verlaufsEntscheid,
+
+  /// Wiederherstellungscode: neu erzeugt, benutzt, falsch eingegeben, geloescht (`recovery-…`).
+  code,
 }
 
 ({InboxArt art, String? convId})? inboxEreignis(Map<String, dynamic> j) {
@@ -576,6 +579,7 @@ enum InboxArt {
     'read' => (art: InboxArt.gelesen, convId: c),
     'history-request' => (art: InboxArt.verlaufsAnfrage, convId: c),
     'history-decided' => (art: InboxArt.verlaufsEntscheid, convId: c),
+    'recovery-set' || 'recovery-trusted' || 'recovery-failed' || 'recovery-removed' || 'recovery-kept' => (art: InboxArt.code, convId: c),
     _ => (art: InboxArt.gespraeche, convId: c),
   };
 }

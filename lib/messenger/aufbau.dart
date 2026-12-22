@@ -73,7 +73,7 @@ class MessengerTeile {
         ? GeraetZugang(paket: app.kennung)
         : PrivatZugang(website: app.konfig.api, kontoToken: kontoToken ?? () async => null, ablage: geheim, geraetName: name);
     final ablage = _SpaeteAblage(standardAblage(unterordner: unterordner));
-    return MessengerTeile._(geheim, zugang, HttpStoreApi(zugang), ablage, E2eDm(geheim: geheim, ablage: ablage, geraetName: name));
+    return MessengerTeile._(geheim, zugang, HttpStoreApi(zugang), ablage, E2eDm(geheim: geheim, ablage: ablage, geraetName: name, codePflicht: !geteilt));
   }
 
   MessengerDienst dienst({

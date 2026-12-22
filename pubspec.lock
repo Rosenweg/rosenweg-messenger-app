@@ -161,6 +161,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "3.0.8"
+  csslib:
+    dependency: transitive
+    description:
+      name: csslib
+      sha256: "09bad715f418841f976c77db72d5398dc1253c21fb9c0c7f0b0b985860b2d58e"
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.0.2"
   cupertino_icons:
     dependency: "direct main"
     description:
@@ -494,6 +502,14 @@ packages:
     description: flutter
     source: sdk
     version: "0.0.0"
+  freezed_annotation:
+    dependency: transitive
+    description:
+      name: freezed_annotation
+      sha256: "7294967ff0a6d98638e7acb774aac3af2550777accd8149c90af5b014e6d44d8"
+      url: "https://pub.dev"
+    source: hosted
+    version: "3.1.0"
   glob:
     dependency: transitive
     description:
@@ -510,6 +526,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.2.0"
+  html:
+    dependency: transitive
+    description:
+      name: html
+      sha256: "14b94413ed6af755e3df5780fb148bb3280e2062fbe68864a9b7ca5f88bc89c8"
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.15.8"
   http:
     dependency: "direct main"
     description:
@@ -630,6 +654,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.0.0"
+  json_annotation:
+    dependency: transitive
+    description:
+      name: json_annotation
+      sha256: "2a743920d81b7910627f68ee2c9ac1fc0bfee32b9fc3403587d7c6791ca12f80"
+      url: "https://pub.dev"
+    source: hosted
+    version: "4.12.0"
   leak_tracker:
     dependency: transitive
     description:
@@ -790,6 +822,15 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "4.1.0"
+  passwort_krypto:
+    dependency: "direct main"
+    description:
+      path: krypto
+      ref: "97f843da8f23e3fcba5b33716d271663012040ec"
+      resolved-ref: "97f843da8f23e3fcba5b33716d271663012040ec"
+      url: "https://github.com/Rosenweg/rosenweg-passwort.git"
+    source: git
+    version: "0.1.0"
   pasteboard:
     dependency: "direct main"
     description:
@@ -863,13 +904,13 @@ packages:
     source: hosted
     version: "2.3.0"
   pdf:
-    dependency: transitive
+    dependency: "direct main"
     description:
       name: pdf
-      sha256: "6e40827f370d196e97c6611724d923a3d86c431ce8e2ce1e59edd03a67a1a6e6"
+      sha256: dbd5790e1fd15aec61fa92583db8957511f16f761c3f57c1908a7b9b43ef0f2d
       url: "https://pub.dev"
     source: hosted
-    version: "3.13.1"
+    version: "3.14.0"
   pdf_widget_wrapper:
     dependency: transitive
     description:
@@ -1036,6 +1077,14 @@ packages:
     description: flutter
     source: sdk
     version: "0.0.0"
+  sodium:
+    dependency: "direct main"
+    description:
+      name: sodium
+      sha256: c7b3e388e40632732f547c4212e5825cbf3dfbfc1f259e8d462844a66571a132
+      url: "https://pub.dev"
+    source: hosted
+    version: "4.1.5+3"
   source_span:
     dependency: transitive
     description:
@@ -1317,5 +1366,5 @@ packages:
     source: hosted
     version: "0.2.4"
 sdks:
-  dart: ">=3.14.0 <4.0.0"
+  dart: ">=3.14.3 <4.0.0"
   flutter: ">=3.50.0"

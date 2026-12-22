@@ -11,6 +11,7 @@ import '../messenger/e2e/geraete.dart' show EntscheidFehler, WartendesGeraet;
 import 'darstellung.dart';
 import 'einstellungen.dart';
 import 'geraete.dart' show GeraeteSeite;
+import 'wiederherstellung.dart';
 
 /// Zeigt Notfall (rot, nicht wegklickbar, bis „Verstanden“) und Ankuendigung
 /// (Fenster mit „OK“) nach dem Stand des [MessengerDienst].
@@ -26,6 +27,10 @@ class MeldungsWache extends StatefulWidget {
 
 class _MeldungsWacheState extends State<MeldungsWache> {
   Object? _gezeigt;
+
+  /// Die Pflicht-Seite «Wiederherstellungscode» ist offen bzw. wurde in
+  /// diesem Lauf schon gezeigt (nach «Später» erst beim nächsten Start wieder).
+  var _codeSeite = false;
 
   /// Nach dem naechsten Bild – und dafuer sorgen, dass eins kommt (sonst
   /// wartet das Fenster, bis zufaellig etwas neu gezeichnet wird).
@@ -52,8 +57,24 @@ class _MeldungsWacheState extends State<MeldungsWache> {
     super.dispose();
   }
 
+  /// Pflicht nach dem Update: bestaetigtes persoenliches Geraet ohne Code.
+  /// Als Seite, nicht als Fenster ueber [_gezeigt]: Notfall und Ankuendigung
+  /// erscheinen weiterhin darueber.
+  void _codePflicht() {
+    final e = _e2e;
+    if (_codeSeite || e == null || !e.codeFehlt || !mounted) return;
+    _codeSeite = true;
+    _nachFrame((_) {
+      if (!mounted) return;
+      unawaited(Navigator.of(context, rootNavigator: true)
+          .push(MaterialPageRoute<void>(builder: (_) => CodeErzeugenSeite(dienst: widget.dienst, e2e: e, pflicht: true))));
+    });
+  }
+
   void _pruefen() {
-    if (!mounted || _gezeigt != null) return;
+    if (!mounted) return;
+    _codePflicht();
+    if (_gezeigt != null) return;
     final d = widget.dienst;
     final n = d.notfall;
     if (n != null) {
@@ -99,7 +120,7 @@ class _MeldungsWacheState extends State<MeldungsWache> {
   /// (selbst nicht bestaetigt): sagen warum und wo es geht.
   Future<void> _nichtBestaetigen(E2eDm e, WartendesGeraet w) async {
     if (!mounted) return;
-    final liste = await showDialog<bool>(
+    final liste = await showDialog<Object>(
       context: context,
       useRootNavigator: true,
       builder: (c) => AlertDialog(
@@ -112,12 +133,17 @@ class _MeldungsWacheState extends State<MeldungsWache> {
           Text(e.nichtBestaetigenHinweis),
         ]),
         actions: [
+          if (e.codeEingebbar)
+            TextButton(key: const Key('fenster-code'), onPressed: () => Navigator.pop(c, 'code'), child: const Text('Wiederherstellungscode eingeben')),
           TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Meine Geräte')),
           FilledButton(onPressed: () => Navigator.pop(c, false), child: const Text('OK')),
         ],
       ),
     );
     _gezeigt = null;
+    if (liste == 'code' && mounted) {
+      unawaited(Navigator.of(context, rootNavigator: true).push(MaterialPageRoute<void>(builder: (_) => CodeEingebenSeite(e2e: e))));
+    }
     if (liste == true && mounted) {
       unawaited(Navigator.of(context, rootNavigator: true)
           .push(MaterialPageRoute<void>(builder: (_) => GeraeteSeite(dienst: widget.dienst))));

@@ -5,7 +5,7 @@ publish_to: 'none'
 # version: x.y.z+Baunummer. Ein Merge auf main mit einer NEUEN Version (Tag
 # vx.y.z gibt es noch nicht) baut alle Plattformen und veroeffentlicht sie
 # (GitHub-Release, /apps). Unveraenderte Version = nur CI, kein Release.
-version: 2.1.11+88
+version: 2.2.0+89
 
 environment:
   sdk: ^3.13.4
@@ -38,6 +38,17 @@ dependencies:
   # Stufe 1b: Ende-zu-Ende wie pwa/crypto.js (ECDH P-256, AES-GCM, ECDSA), rein
   # in Dart, laeuft auch im Web. Schon ueber rosenweg_basis im Lock.
   pointycastle: ^4.0.0
+  # Wiederherstellungscode: dieselbe Krypto-Schicht wie Rosenweg Passwort (Code-
+  # Darstellung mit Pruefzeichen, Argon2id, Ed25519 – alles libsodium), damit
+  # Verfahren und Ausdruck gleich sind. Feste Revision wie in der Passwort-App.
+  passwort_krypto:
+    git:
+      url: https://github.com/Rosenweg/rosenweg-passwort.git
+      path: krypto
+      ref: 97f843da8f23e3fcba5b33716d271663012040ec
+  sodium: ^4.1.5+3
+  # Blatt zum Ausdrucken des Wiederherstellungscodes
+  pdf: ^3.14.0
   # Dateien in den Chat ziehen (Desktop/Web), wie die PWA; schon ueber die Basis im Lock.
   desktop_drop: ^0.8.4
   # Nachricht teilen (Text): Teilen-Menue des Systems; schon ueber die Basis im Lock.

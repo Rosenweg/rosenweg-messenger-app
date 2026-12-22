@@ -10,6 +10,7 @@ import 'dart:math';
 
 import 'e2e/dm.dart' show Verlaufsanfrage;
 import 'e2e/krypto.dart' show medienAusKlartext;
+import 'e2e/wiederherstellung.dart' show codeMeldung;
 import 'protokoll.dart';
 import 'speicher.dart';
 import 'store_api.dart';
@@ -95,6 +96,11 @@ Future<PushMeldung?> meldungAusPush(
       if (a == null && offeneAnfrage != null) return null;
     } catch (_) {}
     return anfrageMeldung(a, konto: eigeneId);
+  }
+  if (typ == 'wiederherstellungscode') {
+    // nur die Art kommt ueber FCM (kein Text, kein Geraetename): fester Wortlaut
+    final m = codeMeldung('${daten['art'] ?? ''}');
+    return m == null ? null : PushMeldung(convId: '', titel: m.titel, text: m.text);
   }
   if (typ != 'nachricht' && typ != 'notfall-erinnerung') return null;
   final convId = '${daten['convId'] ?? ''}';
