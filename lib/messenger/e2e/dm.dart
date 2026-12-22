@@ -318,6 +318,9 @@ class E2eDm extends ChangeNotifier implements DmVerschluesselung {
       if (d == 'confirmed') {
         _hinweisen(meins ? 'Bestätigt: dein Verlauf wird übertragen.' : 'Verlauf für neues Gerät bestätigt. $wer');
         if (meins) {
+          // Gerade bestaetigt: gleich fragen, ob ein Wiederherstellungscode fehlt (Pflicht-Seite ohne Neustart);
+          // der Abgleich unten kaeme erst in einigen Sekunden und nicht, solange ein anderer laeuft.
+          unawaited(codeStandLaden().then((_) {}, onError: (Object _) {}));
           _syncPlanen(const Duration(seconds: 3));
           Timer(const Duration(seconds: 30), () => _syncPlanen(Duration.zero));
         }

@@ -185,12 +185,7 @@ class _GeraeteSeiteState extends State<GeraeteSeite> {
                   const SizedBox(height: 12),
                   Hinweis(h, key: const Key('vertrauen-hinweis'), art: HinweisArt.warnung),
                 ],
-              const SizedBox(height: 12),
-              Abschnitt(
-                titel: 'Geräte',
-                symbol: Icons.devices_outlined,
-                kind: _inhalt(context),
-              ),
+              // vor der Geraeteliste: bei vielen Geraeten laege der Abschnitt sonst weit unten
               if (_e2e?.codeStand case final c?) ...[
                 const SizedBox(height: 12),
                 Abschnitt(
@@ -200,6 +195,12 @@ class _GeraeteSeiteState extends State<GeraeteSeite> {
                   kind: _code(context, c),
                 ),
               ],
+              const SizedBox(height: 12),
+              Abschnitt(
+                titel: 'Geräte',
+                symbol: Icons.devices_outlined,
+                kind: _inhalt(context),
+              ),
             ]),
           ),
         ),
@@ -264,26 +265,32 @@ class _GeraeteSeiteState extends State<GeraeteSeite> {
       contentPadding: EdgeInsets.zero,
       leading: Icon(_symbol(p), color: g.diesesGeraet ? f.primary : null),
       title: Text(g.name),
-      subtitle: Text(unter),
-      trailing: g.diesesGeraet
-          ? Text('dieses Gerät', style: TextStyle(color: f.primary))
-          : Row(mainAxisSize: MainAxisSize.min, children: [
-              if (stand != null && !laeuft)
-                Text(stand)
-              else
-                TextButton(
-                  key: Key('uebertragen-${g.deviceId}'),
-                  onPressed: laeuft ? null : () => _uebertragen(g),
-                  child: Text(stand ?? 'Verlauf übertragen'),
-                ),
-              if (!g.verlaufPostfach)
-                IconButton(
-                  key: Key('entfernen-${g.deviceId}'),
-                  tooltip: 'Gerät entfernen',
-                  onPressed: laeuft ? null : () => _entfernen(g),
-                  icon: const Icon(Icons.delete_outline),
-                ),
-            ]),
+      // Knoepfe UNTER dem Text, nicht daneben: auf dem Handy blieb dem Text sonst nur eine
+      // Spalte von wenigen Buchstaben Breite (jede Zeile wurde bildschirmhoch).
+      subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(unter),
+        if (g.diesesGeraet)
+          Padding(padding: const EdgeInsets.only(top: 4), child: Text('dieses Gerät', style: TextStyle(color: f.primary)))
+        else
+          Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 4, children: [
+            if (stand != null && !laeuft)
+              Padding(padding: const EdgeInsets.symmetric(vertical: 12), child: Text(stand))
+            else
+              TextButton(
+                key: Key('uebertragen-${g.deviceId}'),
+                style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 4)),
+                onPressed: laeuft ? null : () => _uebertragen(g),
+                child: Text(stand ?? 'Verlauf übertragen'),
+              ),
+            if (!g.verlaufPostfach)
+              IconButton(
+                key: Key('entfernen-${g.deviceId}'),
+                tooltip: 'Gerät entfernen',
+                onPressed: laeuft ? null : () => _entfernen(g),
+                icon: const Icon(Icons.delete_outline),
+              ),
+          ]),
+      ]),
     );
   }
 }

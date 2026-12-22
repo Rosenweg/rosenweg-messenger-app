@@ -124,6 +124,21 @@ void main() {
       expect(e2e.codeFehlt, isFalse);
     });
 
+    test('gerade bestaetigt: Pflicht meldet sich sofort, ohne Neustart und ohne auf den Abgleich zu warten', () async {
+      await starten();
+      server.codeGeraet = (kannErzeugen: false, vertraut: false);
+      await e2e.abgleichen();
+      expect(e2e.codeFehlt, isFalse);
+      var gemeldet = 0;
+      e2e.addListener(() => gemeldet++);
+      // ein anderes Geraet bestaetigt dieses: der Server fuehrt es jetzt als bestaetigt
+      server.codeGeraet = (kannErzeugen: true, vertraut: true);
+      e2e.inbox(InboxArt.verlaufsEntscheid, {'type': 'history-decision', 'deviceId': 'dev_test', 'decision': 'confirmed', 'label': 'Test'});
+      await warten(200);
+      expect(e2e.codeFehlt, isTrue, reason: 'weniger als die 3 s bis zum Abgleich');
+      expect(gemeldet, greaterThan(0), reason: 'die Meldungs-Seite hoert darauf und oeffnet die Pflicht-Seite');
+    });
+
     test('hinterlegen: Code bleibt auf dem Geraet, Server bekommt Salz, Parameter, Schluessel und beide Signaturen', () async {
       await starten();
       server.codeGeraet = (kannErzeugen: true, vertraut: true);
@@ -404,6 +419,8 @@ void main() {
       await echt(t);
       await foto(t, 'code-4-fertig.png');
       // 5: Meine Geraete auf dem bestaetigten Geraet
+      // ein zweites Geraet: die Zeile mit Knoepfen muss auf Handybreite lesbar bleiben
+      server.geraete['7']!.add({'device_id': 'dev_zwei', 'pubkey': eigenerSchluessel(), 'label': 'Rosenweg Messenger (Android)', 'revoked_at': null});
       await t.pumpWidget(rahmen(GeraeteSeite(dienst: d)));
       await echt(t);
       await t.ensureVisible(find.byKey(const Key('code-stand')));
