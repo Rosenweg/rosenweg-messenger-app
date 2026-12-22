@@ -20,6 +20,8 @@ import '../zugang.dart' show GeheimAblage;
 import 'geraete.dart';
 import 'krypto.dart';
 import 'krypto.dart' as krypto;
+import 'wiederherstellung.dart' as wh;
+import 'wiederherstellung.dart' show CodeFehler, CodeStand, Krypto, NeuerCode;
 
 /// Das Gegenueber hat noch kein Geraet angemeldet.
 class KeinGegenueberGeraet implements Exception {
@@ -73,7 +75,18 @@ enum EigeneAnfrage {
 }
 
 class E2eDm extends ChangeNotifier implements DmVerschluesselung {
-  E2eDm({required this.geheim, required this.ablage, this.geraetName = 'Rosenweg Messenger (App)', this.syncAbstand = const Duration(minutes: 5)});
+  E2eDm({
+    required this.geheim,
+    required this.ablage,
+    this.geraetName = 'Rosenweg Messenger (App)',
+    this.syncAbstand = const Duration(minutes: 5),
+    this.codePflicht = true,
+  });
+
+  /// Muss auf diesem Geraet ein Wiederherstellungscode erzeugt werden, wenn
+  /// es darf und noch keiner da ist? false auf geteilten Telefonen (dort
+  /// tippt niemand einen Code ab; die Person erzeugt ihn auf ihrem eigenen Geraet).
+  final bool codePflicht;
 
   final GeheimAblage geheim;
 
@@ -139,6 +152,18 @@ class E2eDm extends ChangeNotifier implements DmVerschluesselung {
 
   /// Text zu [unerklaert]: warum hier nicht bestaetigt werden kann und wo es geht.
   String get nichtBestaetigenHinweis => nichtBestaetigenText(vertraut: vertraut, bestaetiger: bestaetiger);
+
+  /// Stand des Wiederherstellungscodes beim Server; null = noch nicht gefragt
+  /// oder der Server kennt ihn nicht (alter Stand).
+  CodeStand? codeStand;
+
+  /// Pflicht: dieses Geraet ist bestaetigt, darf einen Code erzeugen, und die
+  /// Person hat noch keinen. Nie auf unbestaetigten Geraeten (die koennten gar
+  /// keinen hinterlegen) und nie auf geteilten Telefonen – niemand wird ausgesperrt.
+  bool get codeFehlt => codePflicht && codeStand != null && !codeStand!.vorhanden && codeStand!.kannErzeugen;
+
+  /// Dieses Geraet ist nicht bestaetigt und die Person hat einen Code: er kann hier eingetippt werden.
+  bool get codeEingebbar => codeStand != null && codeStand!.vorhanden && !codeStand!.vertraut;
 
   /// Kurzer Hinweis fuer die Person (Banner), null = keiner.
   String? hinweis;
@@ -282,7 +307,9 @@ class E2eDm extends ChangeNotifier implements DmVerschluesselung {
 
   @override
   void inbox(InboxArt art, Map<String, dynamic> ereignis) {
-    if (art == InboxArt.verlaufsAnfrage) {
+    if (art == InboxArt.code) {
+      _codeEreignis(ereignis);
+    } else if (art == InboxArt.verlaufsAnfrage) {
       unawaited(_pruefeAnfragen());
     } else if (art == InboxArt.verlaufsEntscheid) {
       final meins = ereignis['deviceId'] == _geraet;
@@ -320,6 +347,7 @@ class E2eDm extends ChangeNotifier implements DmVerschluesselung {
     eigeneAnfrage = EigeneAnfrage.unbekannt;
     eigeneAnfrageBis = null;
     _erklaert.clear();
+    codeStand = null;
     _letzterAnfrageStand = null;
     await geheim.setzen({_schluesselName: null});
   }
@@ -348,6 +376,7 @@ class E2eDm extends ChangeNotifier implements DmVerschluesselung {
     try {
       await _verlaufAnfragen();
       await _pruefeAnfragen();
+      await codeStandLaden();
       await _backfillHolen();
       await _nachschieben();
     } catch (e) {
@@ -541,6 +570,147 @@ class E2eDm extends ChangeNotifier implements DmVerschluesselung {
     } else {
       unawaited(f);
     }
+  }
+
+  // ── Wiederherstellungscode (wiederherstellung.dart) ──
+
+  /// Der Server meldet allen Geraeten der Person, was mit dem Code geschah
+  /// (`recovery-set|trusted|failed|removed|kept`): Stand neu laden und sagen,
+  /// was los ist – ausser auf dem Geraet, das es selbst ausgeloest hat.
+  void _codeEreignis(Map<String, dynamic> e) {
+    unawaited(codeStandLaden().then((_) {}, onError: (Object _) {}));
+    final art = '${e['type'] ?? ''}'.replaceFirst('recovery-', '');
+    final meins = e['deviceId'] == _geraet;
+    if (meins && art != 'failed') return;
+    final text = wh.codeMeldung(art, '${e['label'] ?? ''}');
+    if (text != null) _hinweisen('${text.titel}. ${text.text}');
+    if (art == 'trusted' && !meins) _syncPlanen(const Duration(seconds: 3));
+  }
+
+  /// `GET /api/recovery`: gibt es einen Code, darf dieses Geraet einen
+  /// hinterlegen? Kennt der Server das nicht (alter Stand), bleibt es null.
+  Future<CodeStand?> codeStandLaden() async {
+    final u = _u;
+    if (u == null) return null;
+    CodeStand? neu;
+    try {
+      neu = CodeStand.aus(await u.api.json('GET', '/api/recovery?deviceId=${Uri.encodeComponent(u.geraetId)}'));
+    } on ApiFehler catch (e) {
+      if (e.status != 404) rethrow;
+    }
+    final anders = neu?.vorhanden != codeStand?.vorhanden ||
+        neu?.kannErzeugen != codeStand?.kannErzeugen ||
+        neu?.vertraut != codeStand?.vertraut ||
+        neu?.erstellt != codeStand?.erstellt ||
+        neu?.benutzt != codeStand?.benutzt;
+    codeStand = neu;
+    if (anders) notifyListeners();
+    return neu;
+  }
+
+  /// Einen frisch erzeugten Code hinterlegen (ersetzt einen alten). Nur auf
+  /// einem bestaetigten Geraet: es unterschreibt mit seinem Signaturschluessel,
+  /// der neue Code-Schluessel beweist seinen Besitz. Der Code selbst verlaesst
+  /// das Geraet nicht.
+  Future<void> codeHinterlegen(Krypto k, NeuerCode c) async {
+    final u = _u;
+    final uid = u?.eigeneId;
+    if (u == null || uid == null || _sig == null) throw StateError('Noch nicht verbunden.');
+    final salz = wh.neuesSalz(k);
+    final s = wh.schluesselFuerNeuenCode(k, c, salz);
+    try {
+      final ch = await u.api.json('POST', '/api/recovery/challenge', {'deviceId': u.geraetId, 'purpose': 'set'});
+      if (ch is! Map || ch['nonce'] is! String) throw CodeFehler('Der Code konnte nicht hinterlegt werden: unerwartete Antwort des Servers.');
+      final text = wh.hinterlegenText(
+        userId: uid,
+        deviceId: u.geraetId,
+        nonce: ch['nonce'] as String,
+        salt: base64.encode(salz),
+        ops: wh.standardOps,
+        mem: wh.standardMem,
+        sigPubkey: s.oeffentlichB64,
+      );
+      await u.api.json('POST', '/api/recovery', {
+        'deviceId': u.geraetId,
+        'nonce': ch['nonce'],
+        'salt': base64.encode(salz),
+        'ops': wh.standardOps,
+        'mem': wh.standardMem,
+        'sigPubkey': s.oeffentlichB64,
+        'deviceSignature': b64(_sig!.signieren(utf8.encode(text))),
+        'sigFormat': 'p1363',
+        'codeSignature': s.signieren(text),
+      });
+    } on ApiFehler catch (e) {
+      throw CodeFehler(switch ((e.status, e.feld('error') ?? e.text)) {
+        (403, 'not a trusted device') => 'Dieses Gerät darf keinen Code hinterlegen, weil es selbst noch nicht bestätigt ist.',
+        (429, _) => 'Zu viele Versuche. Bitte in einer Stunde nochmals.',
+        _ => 'Der Code konnte nicht hinterlegt werden (Fehler ${e.status}). Bitte nochmals versuchen.',
+      });
+    } finally {
+      s.dispose();
+    }
+    await codeStandLaden();
+  }
+
+  /// Dieses (nicht bestaetigte) Geraet mit dem eingetippten Code bestaetigen.
+  /// Wirft [CodeFehler] mit einem Text fuer die Person.
+  Future<void> mitCodeBestaetigen(Krypto k, String eingabe) async {
+    final u = _u;
+    final uid = u?.eigeneId;
+    if (u == null || uid == null || _ecdh == null) throw StateError('Noch nicht verbunden.');
+    final bytes = wh.codeLesen(k, eingabe);
+    try {
+      // Salz und Aufwand zuerst (frisch vom Server), dann rechnen, erst danach die kurzlebige Sicherheitsabfrage
+      final stand = await codeStandLaden();
+      if (stand == null) throw CodeFehler('Bestätigen ging nicht: der Server kennt den Wiederherstellungscode noch nicht.');
+      if (!stand.vorhanden) throw CodeFehler('Für dein Konto ist kein Wiederherstellungscode hinterlegt.');
+      final salz = stand.salz, ops = stand.ops, mem = stand.mem;
+      Uint8List? salzBytes;
+      try {
+        salzBytes = salz == null ? null : base64.decode(salz);
+      } on FormatException {
+        salzBytes = null;
+      }
+      if (salzBytes == null || salzBytes.length != 16 || ops == null || mem == null) {
+        throw CodeFehler('Bestätigen ging nicht: unerwartete Antwort des Servers.');
+      }
+      // der Server bestimmt den Aufwand nicht frei: nie schwaecher als der Standard, nie absurd teuer
+      if (ops < wh.standardOps || ops > 10 || mem < wh.standardMem || mem > 1024 * 1024 * 1024) {
+        throw CodeFehler('Bestätigen ging nicht: der Server nennt unerwartete Parameter.');
+      }
+      final s = wh.codeSchluessel(k, bytes, salzBytes, ops: ops, mem: mem);
+      try {
+        final ch = await u.api.json('POST', '/api/recovery/challenge', {'deviceId': u.geraetId, 'purpose': 'trust'});
+        if (ch is! Map || ch['nonce'] is! String) throw CodeFehler('Bestätigen ging nicht: unerwartete Antwort des Servers.');
+        // Hash des EIGENEN Schluessels lokal berechnet. Fuehrt der Server fuer dieses Geraet einen anderen, wuerde
+        // der Code einen fremden Schluessel bestaetigen – dann nicht unterschreiben.
+        final eigen = wh.schluesselHash(_ecdh!.oeffentlichB64);
+        if (ch['keyHash'] != eigen) {
+          throw CodeFehler('Bestätigen ging nicht: der Server führt für dieses Gerät einen anderen Schlüssel. Bitte App neu starten und nochmals versuchen.');
+        }
+        final text = wh.bestaetigenText(userId: uid, deviceId: u.geraetId, keyHash: eigen, nonce: ch['nonce'] as String);
+        await u.api.json('POST', '/api/recovery/trust', {'deviceId': u.geraetId, 'nonce': ch['nonce'], 'signature': s.signieren(text)});
+      } finally {
+        s.dispose();
+      }
+    } on ApiFehler catch (e) {
+      final f = e.feld('error') ?? e.text;
+      if (e.status == 409 && f == 'already trusted') {
+        // schon bestaetigt (z. B. inzwischen auf einem anderen Geraet): nichts zu tun
+      } else {
+        throw CodeFehler(switch ((e.status, f)) {
+          (403, 'bad signature') => 'Der Code passt nicht zu deinem Konto. Hast du inzwischen einen neueren Code erzeugt?',
+          (403, _) => 'Bestätigen ging nicht: die Sicherheitsabfrage ist abgelaufen. Bitte nochmals versuchen.',
+          (404, _) => 'Für dein Konto ist kein Wiederherstellungscode hinterlegt.',
+          (429, _) => 'Zu viele Versuche auf diesem Gerät. Bitte in einer Stunde nochmals.',
+          _ => 'Bestätigen ging nicht (Fehler ${e.status}). Bitte später nochmals versuchen.',
+        });
+      }
+    }
+    _anfrageStand(EigeneAnfrage.bestaetigt, null);
+    _hinweisen('Dieses Gerät ist jetzt bestätigt. Dein Verlauf wird übertragen, soweit er noch vorhanden ist.');
+    _syncPlanen(const Duration(seconds: 1));
   }
 
   bool _kuerzlich(Object? ts) {

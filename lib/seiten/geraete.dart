@@ -17,6 +17,9 @@ import '../messenger/dienst.dart';
 import '../messenger/e2e/dm.dart';
 import '../messenger/e2e/geraete.dart';
 
+import '../messenger/e2e/wiederherstellung.dart' show CodeStand;
+import 'wiederherstellung.dart';
+
 export '../messenger/e2e/geraete.dart' show geraetZeit;
 
 /// Oeffnet „Meine Geräte“ (Einstellungen → Messenger-Verbindung).
@@ -43,8 +46,8 @@ String? vertrauensHinweis(List<EigenesGeraet> liste, E2eDm e, {DateTime? jetzt})
     }
     return null;
   }
-  const was = 'Dieses Gerät ist noch nicht bestätigt: es bekommt deinen alten Verlauf nicht und darf keine anderen Geräte bestätigen. '
-      'Neue Nachrichten funktionieren.';
+  final was = 'Dieses Gerät ist noch nicht bestätigt: es bekommt deinen alten Verlauf nicht und darf keine anderen Geräte bestätigen. '
+      'Neue Nachrichten funktionieren.${e.codeEingebbar ? ' Hast du deinen Wiederherstellungscode, gib ihn unten ein.' : ''}';
   final wo = bestaetigerText(e.bestaetiger, jetzt: jetzt);
   if (e.eigeneAnfrage == EigeneAnfrage.wartet || wo.isNotEmpty) {
     final bis = e.eigeneAnfrageBis;
@@ -103,8 +106,10 @@ class _GeraeteSeiteState extends State<GeraeteSeite> {
       // Stand der eigenen Anfrage auffrischen (wartet / niemand kann bestätigen)
       if (l.any((g) => g.diesesGeraet && g.vertraut == false)) {
         await e.abgleichen();
-        if (mounted) setState(() {});
+      } else {
+        await e.codeStandLaden();
       }
+      if (mounted) setState(() {});
     } catch (x) {
       if (mounted) setState(() => _fehler = 'Geräte konnten nicht geladen werden. ${fehlerText(x)}');
     }
@@ -186,10 +191,54 @@ class _GeraeteSeiteState extends State<GeraeteSeite> {
                 symbol: Icons.devices_outlined,
                 kind: _inhalt(context),
               ),
+              if (_e2e?.codeStand case final c?) ...[
+                const SizedBox(height: 12),
+                Abschnitt(
+                  titel: 'Wiederherstellungscode',
+                  symbol: Icons.key_outlined,
+                  erklaerung: 'Ein Code zum Ausdrucken. Mit ihm bestätigst du ein neues Gerät, wenn du kein bestätigtes mehr hast.',
+                  kind: _code(context, c),
+                ),
+              ],
             ]),
           ),
         ),
       );
+
+  Widget _code(BuildContext context, CodeStand c) {
+    final e = _e2e!;
+    final stand = c.vorhanden
+        ? 'Eingerichtet${c.erstellt == null ? '' : ' am ${geraetZeit(c.erstellt!)}'}'
+            '${c.benutzt == null ? '' : ' · zuletzt benutzt ${geraetZeit(c.benutzt!)}'}'
+        : 'Noch kein Code eingerichtet.';
+    Future<void> oeffnen(Widget seite) async {
+      await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => seite));
+      if (mounted) unawaited(_laden());
+    }
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(stand, key: const Key('code-stand')),
+      const SizedBox(height: 8),
+      Wrap(spacing: 12, runSpacing: 8, children: [
+        if (e.codeEingebbar)
+          FilledButton(
+            key: const Key('code-eingeben'),
+            onPressed: () => oeffnen(CodeEingebenSeite(e2e: e)),
+            child: const Text('Code eingeben und dieses Gerät bestätigen'),
+          ),
+        if (c.kannErzeugen)
+          OutlinedButton(
+            key: const Key('code-neu'),
+            onPressed: () => oeffnen(CodeErzeugenSeite(dienst: widget.dienst, e2e: e)),
+            child: Text(c.vorhanden ? 'Neuen Code erzeugen' : 'Code erzeugen'),
+          ),
+      ]),
+      if (!c.kannErzeugen && !c.vorhanden) ...[
+        const SizedBox(height: 4),
+        const Text('Einen Code erzeugen kann nur ein bestätigtes Gerät.'),
+      ],
+    ]);
+  }
 
   Widget _inhalt(BuildContext context) {
     if (_fehler != null) return Hinweis(_fehler!, art: HinweisArt.fehler);

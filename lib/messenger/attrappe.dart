@@ -4,6 +4,7 @@
 /// `--dart-define=RW_ATTRAPPE=1`.
 library;
 
+import 'e2e/wiederherstellung.dart' show schluesselHash;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
@@ -154,6 +155,21 @@ class AttrappeServer {
 
   /// Fehler von `…/challenge` (z. B. 403 „not a trusted device“), null = geht.
   ApiFehler? entscheidFehler;
+
+  /// Wiederherstellungscode (`/api/recovery`): null = der Server kennt ihn
+  /// nicht (alter Stand, keine Antwort). Sonst `canSet`/`trusted` dieses
+  /// Geraets; [code] ist das Hinterlegte (salt, ops, mem, sigPubkey).
+  ({bool kannErzeugen, bool vertraut})? codeGeraet;
+  Map<String, dynamic>? code;
+  final codeAufrufe = <Map<String, dynamic>>[];
+
+  /// Prueft die Signatur von `POST /api/recovery/trust` (Tests: mit libsodium
+  /// gegen den hinterlegten Schluessel); false = 403 „bad signature“.
+  bool Function(Map<String, dynamic> code, String nonce, String signature)? codePruefer;
+
+  /// `keyHash` in der Antwort auf `…/challenge` (trust): der Schluessel, den der
+  /// Server fuer das Geraet fuehrt.
+  String? Function()? codeSchluesselHash;
   final medien = <String, ({Uint8List bytes, bool verschluesselt, String typ})>{};
 
   /// Vorhandene Bilder und Dateien der erfundenen Chats (getrennt von [medien],
@@ -508,6 +524,37 @@ class AttrappeStore implements StoreApi {
         final vorher = s.pushAbos.length;
         s.pushAbos.removeWhere((a) => a['subscription'] is Map && (a['subscription'] as Map)['endpoint'] == e);
         return {'ok': true, 'entfernt': vorher - s.pushAbos.length};
+      case ('GET', 'recovery') when w.length == 2:
+        final g = s.codeGeraet;
+        if (g == null) return null;
+        return {
+          'exists': s.code != null,
+          'createdAt': s.code?['createdAt'],
+          'lastUsedAt': null,
+          if (s.code != null) ...{'salt': s.code!['salt'], 'ops': s.code!['ops'], 'mem': s.code!['mem']},
+          'canSet': g.kannErzeugen,
+          'trusted': g.vertraut,
+        };
+      case ('POST', 'recovery') when w.length == 3 && w[2] == 'challenge':
+        final g = s.codeGeraet;
+        if (g == null) throw ApiFehler(404, 'not found');
+        if (b['purpose'] == 'set') {
+          if (!g.kannErzeugen) throw ApiFehler(403, 'not a trusted device', {'error': 'not a trusted device'});
+          return {'nonce': 'nonce-set', 'fingerprint': ''};
+        }
+        if (s.code == null) throw ApiFehler(404, 'no recovery code', {'error': 'no recovery code'});
+        if (g.vertraut) throw ApiFehler(409, 'already trusted', {'error': 'already trusted'});
+        final pk = (s.geraete[s.ich] ?? const <Map<String, dynamic>>[]).where((d) => d['device_id'] == b['deviceId']).firstOrNull?['pubkey'];
+        return {'nonce': 'nonce-trust', 'keyHash': s.codeSchluesselHash != null ? s.codeSchluesselHash!() : (pk is String ? schluesselHash(pk) : null), 'fingerprint': ''};
+      case ('POST', 'recovery') when w.length == 2:
+        s.codeAufrufe.add(b.cast<String, dynamic>());
+        s.code = {...b.cast<String, dynamic>(), 'createdAt': DateTime.now().toUtc().toIso8601String()};
+        return {'ok': true, 'replaced': false};
+      case ('POST', 'recovery') when w.length == 3 && w[2] == 'trust':
+        final ok = s.codePruefer?.call(s.code!, '${b['nonce']}', '${b['signature']}') ?? true;
+        if (!ok) throw ApiFehler(403, 'bad signature', {'error': 'bad signature'});
+        s.codeGeraet = (kannErzeugen: true, vertraut: true);
+        return {'ok': true, 'trusted': true};
       case ('POST', 'link') when w[2] == 'requests' && w.length == 3:
         return s.eigeneAnfrage;
       case ('GET', 'link') when w[2] == 'requests':
