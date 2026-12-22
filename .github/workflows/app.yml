@@ -14,7 +14,9 @@
 #                         sobald sie durch sind (scheitern sie, bleibt das
 #                         Release, der Text nennt, was fehlt), dann /apps (apps.yml)
 #   von Hand              Windows; macOS und iOS nur mit Eingabe "mac" (true),
-#                         ohne Release
+#                         ohne Release. Mit "vorab" (true): nur Android, danach
+#                         signiert der Job vorab_signieren die APK mit dem
+#                         Rosenweg-Schluessel (Artefakt, kein Release)
 #
 # Runner: nur von GitHub gehostete (ubuntu-latest, windows-latest,
 # macos-latest), nie eigene. In einem privaten Repo kosten sie Minuten;
@@ -44,6 +46,10 @@ on:
         default: false
       alle_bauen:
         description: Notausgang - alle Plattformen bauen (von Hand gestartet ist das ohnehin so)
+        type: boolean
+        default: false
+      vorab:
+        description: Vorab-Bau zum Testen - nur Android, Rosenweg-Signatur, APK 3 Tage als Artefakt; kein Release, kein /apps
         type: boolean
         default: false
 
@@ -85,6 +91,8 @@ jobs:
       play: true
       mac: ${{ github.event_name == 'workflow_dispatch' && inputs.mac }}
       alle_bauen: ${{ github.event_name == 'workflow_dispatch' && inputs.alle_bauen }}
+      # Vorab-Bau: hier nur der Bau OHNE Schluessel; signiert wird im Job vorab_signieren (unten)
+      vorab: ${{ github.event_name == 'workflow_dispatch' && inputs.vorab }}
     # nur bei Push auf main; bei pull_request leer (Debug-Signatur)
     secrets:
       ANDROID_KEYSTORE_BASE64: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.veroeffentlichen)) && secrets.ANDROID_KEYSTORE_BASE64 || '' }}
@@ -102,3 +110,23 @@ jobs:
       # GitHub App "Rosenweg Pakete": Runner-Liste (Job wahl, immer) und os-stationen (stationen_seite)
       PAKETE_APP_ID: ${{ secrets.PAKETE_APP_ID }}
       PAKETE_APP_KEY: ${{ secrets.PAKETE_APP_KEY }}
+
+  # Vorab-Bau zum Testen vor dem Release (nur von Hand: gh workflow run app.yml --ref <zweig> -f vorab=true).
+  # Der Job app baut dann nur Android und bekommt KEINE Signier-Secrets (siehe oben: nur main). Dieser Job
+  # fuehrt keinen Code des Zweigs aus: er prueft die fertige APK und signiert sie mit dem Rosenweg-Schluessel.
+  # Ergebnis: Artefakt rosenweg-messenger-app-vorab-android (3 Tage). Kein Release, kein /apps.
+  vorab_signieren:
+    needs: app
+    if: github.event_name == 'workflow_dispatch' && inputs.vorab && needs.app.outputs.vorab == 'true'
+    permissions: {}
+    uses: Rosenweg/rosenweg-basis/.github/workflows/vorab-signieren.yml@main
+    with:
+      app: rosenweg-messenger-app
+      paket: ch.rosenweg4303.messages
+      version: ${{ needs.app.outputs.version }}
+      baunummer: ${{ needs.app.outputs.baunummer }}
+    secrets:
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
