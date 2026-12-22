@@ -191,6 +191,59 @@ void main() {
       await sub.cancel();
     });
 
+    test('Vertrauensstand je Geraet aus trusted/canConfirm; alter Server: unbekannt', () async {
+      await starten();
+      expect((await e2e.eigeneGeraete()).map((g) => g.vertraut), [null, null]);
+      server.geraete['7']!.firstWhere((g) => g['device_id'] == 'dev_laptop').addAll({'trusted': true, 'canConfirm': true});
+      server.geraete['7']!.firstWhere((g) => g['device_id'] == 'dev_test').addAll({'trusted': false, 'canConfirm': false});
+      final l = await e2e.eigeneGeraete();
+      expect(l.first.vertraut, isFalse);
+      expect(l.last.vertraut, isTrue);
+      expect(l.last.kannBestaetigen, isTrue);
+    });
+
+    test('Hinweis fuer dieses Geraet: wartet mit Geraeteliste / niemand kann bestaetigen / bestaetigt', () async {
+      await starten();
+      final jetzt = DateTime(2026, 12, 22, 14);
+      EigenesGeraet g(String id, {bool ich = false, bool? v, bool? k, String? name}) =>
+          EigenesGeraet(deviceId: id, pubkey: laptop.oeffentlichB64, label: name, diesesGeraet: ich, vertraut: v, kannBestaetigen: k);
+      // bestaetigt oder unbekannt: kein Hinweis
+      expect(vertrauensHinweis([g('a', ich: true, v: true, k: true)], e2e, jetzt: jetzt), isNull);
+      expect(vertrauensHinweis([g('a', ich: true)], e2e, jetzt: jetzt), isNull);
+      // niemand kann bestaetigen, aber ein altes bestaetigtes Geraet steht in der Liste
+      final ohne = vertrauensHinweis([g('a', ich: true, v: false, k: false), g('b', v: true, k: true, name: 'Altes Handy')], e2e, jetzt: jetzt)!;
+      expect(ohne, contains('noch nicht bestätigt'));
+      expect(ohne, contains('Im Moment kann niemand bestätigen'));
+      expect(ohne, contains('«Altes Handy»'));
+      expect(vertrauensHinweis([g('a', ich: true, v: false, k: false)], e2e, jetzt: jetzt), contains('kein anderes bestätigtes Gerät'));
+      // Anfrage wartet
+      e2e
+        ..eigeneAnfrage = EigeneAnfrage.wartet
+        ..eigeneAnfrageBis = DateTime(2026, 12, 22, 14, 15)
+        ..bestaetiger = [Bestaetiger(deviceId: 'b', label: 'Altes Handy', zuletzt: DateTime(2026, 12, 9, 14, 15))];
+      final wartet = vertrauensHinweis([g('a', ich: true, v: false, k: false)], e2e, jetzt: jetzt)!;
+      expect(wartet, contains('Die Anfrage wartet (bis heute 14:15'));
+      expect(wartet, contains('Öffne den Messenger auf «Altes Handy» (zuletzt aktiv 9.12.2026 14:15) und bestätige dort.'));
+      e2e.eigeneAnfrageBis = DateTime(2026, 12, 22, 13);
+      expect(vertrauensHinweis([g('a', ich: true, v: false, k: false)], e2e, jetzt: jetzt), contains('Die letzte Anfrage ist abgelaufen'));
+      // bestaetigt ohne Signaturschluessel
+      expect(vertrauensHinweis([g('a', ich: true, v: true, k: false)], e2e, jetzt: jetzt), contains('darf aber keine anderen Geräte bestätigen'));
+    });
+
+    testWidgets('Seite: bestätigt / nicht bestätigt je Gerät und Hinweis oben', (t) async {
+      await t.runAsync(starten);
+      server.geraete['7']!.firstWhere((g) => g['device_id'] == 'dev_laptop').addAll({'trusted': true, 'canConfirm': true});
+      server.geraete['7']!.firstWhere((g) => g['device_id'] == 'dev_test').addAll({'trusted': false, 'canConfirm': false});
+      await t.pumpWidget(MaterialApp(home: GeraeteSeite(dienst: d)));
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('vertrauen-hinweis')), findsOneWidget);
+      expect(find.textContaining('Dieses Gerät ist noch nicht bestätigt'), findsOneWidget);
+      expect(find.textContaining(' · nicht bestätigt · '), findsOneWidget);
+      expect(find.textContaining(' · bestätigt · '), findsOneWidget);
+      await t.pumpWidget(const SizedBox());
+    });
+
     testWidgets('Seite: Knopf „Gerät entfernen“ mit Rueckfrage', (t) async {
       await t.runAsync(starten);
       await t.pumpWidget(MaterialApp(home: GeraeteSeite(dienst: d)));

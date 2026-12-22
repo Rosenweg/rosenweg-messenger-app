@@ -116,4 +116,45 @@ void main() {
     expect(server.entscheide.single['decision'], 'confirm');
     await ende(t);
   });
+  testWidgets('Nicht bestätigtes Gerät: Erklärfenster statt Bestätigen, mit Geräteliste', (t) async {
+    await zeigen(t);
+    server.anfrageZusatz.addAll({
+      'canConfirm': false,
+      'trusted': false,
+      'waiting': [
+        {'id': '71', 'deviceId': 'dev_pc', 'label': 'Rosenweg Messenger (Linux-PC)', 'createdAt': DateTime.now().toIso8601String()},
+      ],
+      'confirmers': [
+        {'deviceId': 'dev_alt', 'label': 'Altes Handy', 'lastSeen': DateTime.now().subtract(const Duration(days: 2)).toUtc().toIso8601String()},
+      ],
+    });
+    await t.runAsync(e2e.abgleichen);
+    await t.pumpAndSettle();
+    expect(find.text('Neues Gerät will deinen Verlauf'), findsNothing);
+    expect(find.text('Bestätigen'), findsNothing);
+    expect(find.text('Hier kannst du nicht bestätigen'), findsOneWidget);
+    expect(find.textContaining('«Rosenweg Messenger (Linux-PC)» möchte deinen Verlauf'), findsOneWidget);
+    expect(find.textContaining('weil es selbst noch nicht bestätigt ist. Bestätige auf «Altes Handy» (zuletzt aktiv'), findsOneWidget);
+    await t.tap(find.text('OK'));
+    await t.pumpAndSettle();
+    // kein zweites Mal fuer dasselbe Geraet
+    await t.runAsync(e2e.abgleichen);
+    await t.pumpAndSettle();
+    expect(find.text('Hier kannst du nicht bestätigen'), findsNothing);
+    await ende(t);
+  });
+
+  testWidgets('Bestätigen scheitert am Server: verständliche Meldung', (t) async {
+    await zeigen(t);
+    final neu = P256Paar.neu();
+    server.anfragen.add({'id': 9, 'deviceId': 'dev_neu', 'pubkey': neu.oeffentlichB64, 'label': 'Pixel 9', 'createdAt': DateTime.now().toIso8601String()});
+    server.entscheidFehler = ApiFehler(409, 'request not open', {'error': 'request not open'});
+    await t.runAsync(e2e.abgleichen);
+    await t.pumpAndSettle();
+    await t.tap(find.text('Bestätigen'));
+    await echt(t);
+    expect(find.textContaining('Die Anfrage ist nicht mehr offen'), findsOneWidget);
+    expect(server.entscheide, isEmpty);
+    await ende(t);
+  });
 }

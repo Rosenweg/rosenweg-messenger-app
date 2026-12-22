@@ -47,6 +47,31 @@ class Verlaufsanfrage {
   }
 }
 
+/// Antwort von `GET /api/link/requests`: was dieses Geraet entscheiden darf
+/// und – wenn es nicht darf – wer wartet und wo bestaetigt werden kann.
+typedef AnfrageLage = ({
+  List<Verlaufsanfrage> anfragen,
+  bool? kannBestaetigen,
+  bool? vertraut,
+  List<WartendesGeraet> wartende,
+  List<Bestaetiger> bestaetiger,
+});
+
+/// Stand der Verlaufsanfrage DIESES Geraets.
+enum EigeneAnfrage {
+  /// noch nicht gefragt
+  unbekannt,
+
+  /// dieses Geraet ist bestaetigt
+  bestaetigt,
+
+  /// Anfrage offen: ein bestaetigtes Geraet muss zustimmen
+  wartet,
+
+  /// kein bestaetigtes Geraet war in letzter Zeit aktiv: niemand kann zustimmen
+  keinBestaetiger,
+}
+
 class E2eDm extends ChangeNotifier implements DmVerschluesselung {
   E2eDm({required this.geheim, required this.ablage, this.geraetName = 'Rosenweg Messenger (App)', this.syncAbstand = const Duration(minutes: 5)});
 
@@ -75,6 +100,45 @@ class E2eDm extends ChangeNotifier implements DmVerschluesselung {
 
   /// Anfragen anderer eigener Geraete, die hier bestaetigt werden sollen.
   final anfragen = <Verlaufsanfrage>[];
+
+  /// Darf dieses Geraet Verlaufsanfragen entscheiden? null = noch nicht
+  /// gefragt oder der Server sagt es nicht (alter Stand).
+  bool? kannBestaetigen;
+
+  /// Andere eigene Geraete, die auf eine Bestaetigung warten, die dieses
+  /// Geraet nicht geben darf (nur wenn [kannBestaetigen] false ist).
+  var wartende = <WartendesGeraet>[];
+
+  /// Geraete, auf denen bestaetigt werden kann (fuer [wartende] und fuer die
+  /// eigene Anfrage).
+  var bestaetiger = <Bestaetiger>[];
+
+  /// Stand der Anfrage dieses Geraets und bis wann sie laeuft.
+  var eigeneAnfrage = EigeneAnfrage.unbekannt;
+  DateTime? eigeneAnfrageBis;
+  bool? _vertraut;
+  final _erklaert = <String>{};
+
+  /// Ist dieses Geraet bestaetigt? null = unbekannt.
+  bool? get vertraut => switch (eigeneAnfrage) {
+        EigeneAnfrage.bestaetigt => true,
+        EigeneAnfrage.wartet || EigeneAnfrage.keinBestaetiger => false,
+        EigeneAnfrage.unbekannt => _vertraut,
+      };
+
+  /// Wartendes Geraet, zu dem die Person noch keine Erklaerung gesehen hat
+  /// (je Geraet einmal, nicht je Anfrage: die erneuert sich laufend).
+  WartendesGeraet? get unerklaert {
+    for (final w in wartende) {
+      if (!_erklaert.contains(w.deviceId)) return w;
+    }
+    return null;
+  }
+
+  void erklaert(WartendesGeraet w) => _erklaert.add(w.deviceId);
+
+  /// Text zu [unerklaert]: warum hier nicht bestaetigt werden kann und wo es geht.
+  String get nichtBestaetigenHinweis => nichtBestaetigenText(vertraut: vertraut, bestaetiger: bestaetiger);
 
   /// Kurzer Hinweis fuer die Person (Banner), null = keiner.
   String? hinweis;
@@ -249,6 +313,14 @@ class E2eDm extends ChangeNotifier implements DmVerschluesselung {
     _backfill = null;
     _schluesselCache.clear();
     anfragen.clear();
+    wartende = [];
+    bestaetiger = [];
+    kannBestaetigen = null;
+    _vertraut = null;
+    eigeneAnfrage = EigeneAnfrage.unbekannt;
+    eigeneAnfrageBis = null;
+    _erklaert.clear();
+    _letzterAnfrageStand = null;
     await geheim.setzen({_schluesselName: null});
   }
 
@@ -314,32 +386,66 @@ class E2eDm extends ChangeNotifier implements DmVerschluesselung {
 
   Future<void> _verlaufAnfragen() async {
     final u = _u!;
-    final r = await u.api.json('POST', '/api/link/requests', {'deviceId': u.geraetId});
+    Object? r;
+    try {
+      r = await u.api.json('POST', '/api/link/requests', {'deviceId': u.geraetId});
+    } on ApiFehler catch (e) {
+      // 429: zu viele Anfragen in einer Stunde – die Anfrage gilt weiter als
+      // wartend; der restliche Abgleich (holen, nachschieben) laeuft trotzdem
+      if (e.status != 429) rethrow;
+      _anfrageStand(EigeneAnfrage.wartet, null);
+      return;
+    }
     if (r is! Map) return;
     final st = r['status'];
     if (st == 'open') {
-      final id = '${(r['request'] as Map?)?['id']}';
-      if (_letzterAnfrageStand != 'open:$id') {
-        _letzterAnfrageStand = 'open:$id';
-        _hinweisen('Warte auf Bestätigung durch dein anderes Gerät … (Schlüssel ${eigenerFingerabdruck ?? ''})');
+      bestaetiger = Bestaetiger.aus(r['confirmers']);
+      final q = r['request'];
+      _anfrageStand(EigeneAnfrage.wartet, q is Map ? DateTime.tryParse('${q['expiresAt']}')?.toLocal() : null);
+      // einmal je Lauf, nicht je Anfrage (die laeuft ab und wird erneuert)
+      if (_letzterAnfrageStand != 'open') {
+        _letzterAnfrageStand = 'open';
+        final wo = bestaetigerText(bestaetiger);
+        _hinweisen('Dieses Gerät wartet auf Bestätigung, damit es deinen alten Verlauf bekommt. '
+            '${wo.isEmpty ? 'Bestätige auf deinem anderen Gerät.' : 'Öffne den Messenger auf $wo und bestätige dort.'} '
+            '(Schlüssel ${eigenerFingerabdruck ?? ''})');
       }
     } else if (st == 'none') {
+      bestaetiger = [];
+      _anfrageStand(EigeneAnfrage.keinBestaetiger, null);
       if (_letzterAnfrageStand != 'none') {
         _letzterAnfrageStand = 'none';
         if (u.gespraeche().any((g) => g.istDm)) {
-          _hinweisen('Kein anderes Gerät von dir angemeldet: alte Einzelchats können nicht wiederhergestellt werden.');
+          _hinweisen('Kein bestätigtes Gerät von dir war in letzter Zeit aktiv: alte Einzelchats können hier nicht '
+              'wiederhergestellt werden. Neue Nachrichten funktionieren.');
         }
       }
     } else {
+      if (st == 'confirmed') _anfrageStand(EigeneAnfrage.bestaetigt, null);
       _letzterAnfrageStand = '$st';
     }
+  }
+
+  void _anfrageStand(EigeneAnfrage s, DateTime? bis) {
+    if (eigeneAnfrage == s && eigeneAnfrageBis == bis) return;
+    eigeneAnfrage = s;
+    eigeneAnfrageBis = bis;
+    notifyListeners();
   }
 
   Future<void> _pruefeAnfragen() async {
     final u = _u;
     if (u == null) return;
-    var neu = false;
-    for (final a in await offeneAnfragen(u.api, u.geraetId)) {
+    final lage = await anfrageLage(u.api, u.geraetId);
+    var neu = kannBestaetigen != lage.kannBestaetigen ||
+        _vertraut != lage.vertraut ||
+        !listEquals([for (final w in wartende) w.deviceId], [for (final w in lage.wartende) w.deviceId]);
+    kannBestaetigen = lage.kannBestaetigen;
+    _vertraut = lage.vertraut;
+    wartende = lage.wartende;
+    // darf dieses Geraet nicht entscheiden, sagt der Server hier, wo es geht
+    if (lage.kannBestaetigen == false) bestaetiger = lage.bestaetiger;
+    for (final a in lage.anfragen) {
       if (!_gefragt.add(a.id)) continue;
       anfragen.add(a);
       neu = true;
@@ -349,9 +455,24 @@ class E2eDm extends ChangeNotifier implements DmVerschluesselung {
 
   /// Offene Verlaufsanfragen anderer eigener Geraete beim Server (auch fuer
   /// die Meldung aus FCM, ohne angemeldeten Schluessel).
-  static Future<List<Verlaufsanfrage>> offeneAnfragen(StoreApi api, String geraetId) async {
+  static Future<List<Verlaufsanfrage>> offeneAnfragen(StoreApi api, String geraetId) async =>
+      (await anfrageLage(api, geraetId)).anfragen;
+
+  /// Wie [offeneAnfragen], dazu ob dieses Geraet ueberhaupt entscheiden darf
+  /// und – wenn nicht – wer wartet und wo bestaetigt werden kann.
+  static Future<AnfrageLage> anfrageLage(StoreApi api, String geraetId) async {
     final r = await api.json('GET', '/api/link/requests?deviceId=${Uri.encodeComponent(geraetId)}');
     final l = r is Map && r['requests'] is List ? r['requests'] as List : const [];
+    return (
+      anfragen: _anfragenAus(l),
+      kannBestaetigen: r is Map && r['canConfirm'] is bool ? r['canConfirm'] as bool : null,
+      vertraut: r is Map && r['trusted'] is bool ? r['trusted'] as bool : null,
+      wartende: WartendesGeraet.aus(r is Map ? r['waiting'] : null),
+      bestaetiger: Bestaetiger.aus(r is Map ? r['confirmers'] : null),
+    );
+  }
+
+  static List<Verlaufsanfrage> _anfragenAus(List l) {
     return [
       for (final q in l)
         if (q is Map && q['pubkey'] is String && !'${q['deviceId']}'.startsWith('hist-'))
@@ -392,17 +513,27 @@ class E2eDm extends ChangeNotifier implements DmVerschluesselung {
     notifyListeners();
     final fp = a.fingerabdruck; // selbst berechnet
     final decision = ok ? 'confirm' : 'deny';
-    final c = await u.api.json('POST', '/api/link/requests/${Uri.encodeComponent(a.id)}/challenge', {'deviceId': u.geraetId});
-    if (c is! Map || c['nonce'] is! String) return;
-    final text = ['rw-history-decision-v1', a.id, decision, c['nonce'], fp, u.geraetId].join('|');
-    final sig = b64(_sig!.signieren(utf8.encode(text)));
-    await u.api.json('POST', '/api/link/requests/${Uri.encodeComponent(a.id)}/decision', {
-      'deviceId': u.geraetId,
-      'decision': decision,
-      'nonce': c['nonce'],
-      'signature': sig,
-      'sigFormat': 'p1363',
-    });
+    try {
+      final c = await u.api.json('POST', '/api/link/requests/${Uri.encodeComponent(a.id)}/challenge', {'deviceId': u.geraetId});
+      if (c is! Map || c['nonce'] is! String) throw EntscheidFehler('Bestätigen ging nicht: unerwartete Antwort des Servers.');
+      final text = ['rw-history-decision-v1', a.id, decision, c['nonce'], fp, u.geraetId].join('|');
+      final sig = b64(_sig!.signieren(utf8.encode(text)));
+      await u.api.json('POST', '/api/link/requests/${Uri.encodeComponent(a.id)}/decision', {
+        'deviceId': u.geraetId,
+        'decision': decision,
+        'nonce': c['nonce'],
+        'signature': sig,
+        'sigFormat': 'p1363',
+      });
+    } on ApiFehler catch (e) {
+      // verstaendlich statt „403 not a trusted device“
+      final f = entscheidFehlerAus(e.status, e.feld('error') ?? e.text);
+      if (f.nichtVertraut) {
+        // Stand neu holen: danach erklaert die App, wo bestaetigt werden kann
+        unawaited(_pruefeAnfragen().catchError((Object x) => Protokoll.schreiben('Messenger: Verlaufsanfragen', x)));
+      }
+      throw f;
+    }
     if (!ok) return;
     final f = _nachschieben(nur: (deviceId: a.deviceId, pubkey: a.pubkey), fp: fp);
     if (abwarten) {
