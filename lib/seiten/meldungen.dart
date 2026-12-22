@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/scheduler.dart' show FrameCallback;
-import 'package:rosenweg_basis/rosenweg_basis.dart' show zeigeMeldung;
+import 'dart:async';
+
+import 'package:rosenweg_basis/rosenweg_basis.dart' show fehlerText, zeigeMeldung;
 
 import '../messenger/dienst.dart';
 import '../messenger/e2e/dm.dart';
+import '../messenger/e2e/geraete.dart' show EntscheidFehler, WartendesGeraet;
 import 'darstellung.dart';
 import 'einstellungen.dart';
+import 'geraete.dart' show GeraeteSeite;
 
 /// Zeigt Notfall (rot, nicht wegklickbar, bis „Verstanden“) und Ankuendigung
 /// (Fenster mit „OK“) nach dem Stand des [MessengerDienst].
@@ -80,7 +84,45 @@ class _MeldungsWacheState extends State<MeldungsWache> {
       final q = e.anfragen.first;
       _gezeigt = q;
       _nachFrame((_) => _verlaufsanfrage(e, q));
+      return;
     }
+    // Dieses Geraet darf nicht bestaetigen: erklaeren statt schweigen
+    final w = e.unerklaert;
+    if (w != null) {
+      e.erklaert(w);
+      _gezeigt = w;
+      _nachFrame((_) => _nichtBestaetigen(e, w));
+    }
+  }
+
+  /// Ein anderes eigenes Geraet wartet, aber dieses darf nicht bestaetigen
+  /// (selbst nicht bestaetigt): sagen warum und wo es geht.
+  Future<void> _nichtBestaetigen(E2eDm e, WartendesGeraet w) async {
+    if (!mounted) return;
+    final liste = await showDialog<bool>(
+      context: context,
+      useRootNavigator: true,
+      builder: (c) => AlertDialog(
+        key: const Key('nicht-bestaetigen'),
+        icon: const Icon(Icons.gpp_maybe_outlined),
+        title: const Text('Hier kannst du nicht bestätigen'),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('«${w.name}» möchte deinen Verlauf und wartet auf Bestätigung.'),
+          const SizedBox(height: 12),
+          Text(e.nichtBestaetigenHinweis),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Meine Geräte')),
+          FilledButton(onPressed: () => Navigator.pop(c, false), child: const Text('OK')),
+        ],
+      ),
+    );
+    _gezeigt = null;
+    if (liste == true && mounted) {
+      unawaited(Navigator.of(context, rootNavigator: true)
+          .push(MaterialPageRoute<void>(builder: (_) => GeraeteSeite(dienst: widget.dienst))));
+    }
+    _pruefen();
   }
 
   /// Neues eigenes Geraet will den Verlauf (wie `pruefeVerlaufsanfragen`).
@@ -111,7 +153,7 @@ class _MeldungsWacheState extends State<MeldungsWache> {
       await e.entscheiden(q, ok ?? false);
       if (mounted) zeigeMeldung(context, ok == true ? 'Bestätigt: der Verlauf wird übertragen.' : 'Abgelehnt.');
     } catch (x) {
-      if (mounted) zeigeMeldung(context, 'Entscheid ging nicht: $x', fehler: true);
+      if (mounted) zeigeMeldung(context, x is EntscheidFehler ? x.text : 'Entscheid ging nicht. ${fehlerText(x)}', fehler: true);
     }
     _gezeigt = null;
     _pruefen();

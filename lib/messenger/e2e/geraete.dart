@@ -9,7 +9,16 @@ import 'krypto.dart' as krypto;
 
 /// Ein eigenes Gerät mit Schlüssel (Zeile aus `/api/link/devices`).
 class EigenesGeraet {
-  EigenesGeraet({required this.deviceId, required this.pubkey, this.label, this.hinzugefuegt, this.zuletzt, this.diesesGeraet = false});
+  EigenesGeraet({
+    required this.deviceId,
+    required this.pubkey,
+    this.label,
+    this.hinzugefuegt,
+    this.zuletzt,
+    this.diesesGeraet = false,
+    this.vertraut,
+    this.kannBestaetigen,
+  });
 
   /// Eine Zeile der Server-Antwort; null = unbrauchbar (ohne ID oder Schlüssel).
   static EigenesGeraet? aus(Object? j, {String? meineId}) {
@@ -22,6 +31,8 @@ class EigenesGeraet {
       hinzugefuegt: j['addedAt'] == null ? null : DateTime.tryParse('${j['addedAt']}')?.toLocal(),
       zuletzt: j['lastSeen'] == null ? null : DateTime.tryParse('${j['lastSeen']}')?.toLocal(),
       diesesGeraet: id == meineId,
+      vertraut: j['trusted'] is bool ? j['trusted'] as bool : null,
+      kannBestaetigen: j['canConfirm'] is bool ? j['canConfirm'] as bool : null,
     );
   }
 
@@ -31,6 +42,14 @@ class EigenesGeraet {
   final DateTime? hinzugefuegt;
   final DateTime? zuletzt;
   final bool diesesGeraet;
+
+  /// Bestätigt (`trusted`): der aktuelle Schlüssel des Geräts ist bestätigt, es
+  /// bekommt den Verlauf. null = der Server sagt es (noch) nicht.
+  final bool? vertraut;
+
+  /// Darf Verlaufsanfragen anderer eigener Geräte entscheiden (`canConfirm`:
+  /// bestätigt und mit Signaturschlüssel). null = unbekannt.
+  final bool? kannBestaetigen;
 
   /// Verlauf-Postfach des Servers (`hist-…`): kein echtes Gerät, keine Übertragung.
   bool get verlaufPostfach => deviceId.startsWith('hist-');
@@ -107,6 +126,113 @@ List<EigenesGeraet> geraeteAus(Object? antwort, {String? meineId}) {
     return zeit(b).compareTo(zeit(a));
   });
   return l;
+}
+
+/// Datum und Uhrzeit kurz (heute nur die Uhrzeit).
+String geraetZeit(DateTime z, {DateTime? jetzt}) {
+  final n = jetzt ?? DateTime.now();
+  String zwei(int x) => x.toString().padLeft(2, '0');
+  final uhr = '${zwei(z.hour)}:${zwei(z.minute)}';
+  if (z.year == n.year && z.month == n.month && z.day == n.day) return 'heute $uhr';
+  return '${z.day}.${z.month}.${z.year} $uhr';
+}
+
+/// Eigenes Gerät, das Verlaufsanfragen bestätigen darf (Server: `confirmers`,
+/// nur in den letzten 45 Tagen aktive).
+class Bestaetiger {
+  Bestaetiger({required this.deviceId, this.label, this.zuletzt});
+  final String deviceId;
+  final String? label;
+  final DateTime? zuletzt;
+
+  String get name => EigenesGeraet(deviceId: deviceId, pubkey: '', label: label).name;
+
+  /// «Name» (zuletzt aktiv …)
+  String text({DateTime? jetzt}) => '«$name»${zuletzt == null ? '' : ' (zuletzt aktiv ${geraetZeit(zuletzt!, jetzt: jetzt)})'}';
+
+  static List<Bestaetiger> aus(Object? l) => [
+        if (l is List)
+          for (final g in l)
+            if (g is Map && g['deviceId'] is String)
+              Bestaetiger(
+                deviceId: g['deviceId'] as String,
+                label: g['label'] is String ? g['label'] as String : null,
+                zuletzt: g['lastSeen'] == null ? null : DateTime.tryParse('${g['lastSeen']}')?.toLocal(),
+              ),
+      ];
+}
+
+/// „auf «A» (zuletzt aktiv …) oder «B»“; leer, wenn keins bestätigen kann.
+String bestaetigerText(List<Bestaetiger> l, {DateTime? jetzt}) => l.take(4).map((b) => b.text(jetzt: jetzt)).join(' oder ');
+
+/// Anderes eigenes Gerät, das auf eine Bestätigung wartet, die dieses Gerät
+/// nicht geben darf (Server: `waiting`, ohne Schlüssel).
+class WartendesGeraet {
+  WartendesGeraet({required this.id, required this.deviceId, this.label, this.seit, this.bis});
+  final String id;
+  final String deviceId;
+  final String? label;
+  final DateTime? seit;
+  final DateTime? bis;
+
+  String get name => EigenesGeraet(deviceId: deviceId, pubkey: '', label: label).name;
+
+  static List<WartendesGeraet> aus(Object? l) => [
+        if (l is List)
+          for (final g in l)
+            if (g is Map && g['deviceId'] is String && !(g['deviceId'] as String).startsWith('hist-'))
+              WartendesGeraet(
+                id: '${g['id']}',
+                deviceId: g['deviceId'] as String,
+                label: g['label'] is String ? g['label'] as String : null,
+                seit: DateTime.tryParse('${g['createdAt']}')?.toLocal(),
+                bis: DateTime.tryParse('${g['expiresAt']}')?.toLocal(),
+              ),
+      ];
+}
+
+/// Warum dieses Gerät nicht bestätigen darf und wo es geht (Fenster, Meldung).
+String nichtBestaetigenText({required bool? vertraut, required List<Bestaetiger> bestaetiger, DateTime? jetzt}) {
+  final warum = vertraut == true
+      ? 'Dieses Gerät darf nicht bestätigen, weil es beim Server keinen Signaturschlüssel hinterlegt hat.'
+      : 'Dieses Gerät darf nicht bestätigen, weil es selbst noch nicht bestätigt ist.';
+  final wo = bestaetigerText(bestaetiger, jetzt: jetzt);
+  return wo.isEmpty
+      ? '$warum Im Moment kann keines deiner Geräte bestätigen: es war keines der bestätigten Geräte in den letzten 45 Tagen aktiv.'
+      : '$warum Bestätige auf $wo.';
+}
+
+/// Der Entscheid über eine Verlaufsanfrage ging nicht; [text] ist für die Person.
+class EntscheidFehler implements Exception {
+  EntscheidFehler(this.text, {this.nichtVertraut = false});
+  final String text;
+
+  /// Der Server lässt dieses Gerät nicht entscheiden (nicht bestätigt).
+  final bool nichtVertraut;
+  @override
+  String toString() => text;
+}
+
+/// Antworten von `…/challenge` und `…/decision` verständlich.
+EntscheidFehler entscheidFehlerAus(int status, String? fehler) {
+  if (status == 403 && fehler == 'not a trusted device') {
+    return EntscheidFehler(
+        'Dieses Gerät darf nicht bestätigen, weil es selbst noch nicht bestätigt ist. '
+        'Bestätige auf einem bereits bestätigten Gerät (Einstellungen → Meine Geräte).',
+        nichtVertraut: true);
+  }
+  if (status == 403 && fehler == 'bad signature') {
+    return EntscheidFehler(
+        'Bestätigen ging nicht: der Server erkennt den Schlüssel dieses Geräts nicht (mehr). '
+        'Bestätige auf einem anderen bestätigten Gerät (Einstellungen → Meine Geräte).',
+        nichtVertraut: true);
+  }
+  if (status == 403) return EntscheidFehler('Bestätigen ging nicht: die Sicherheitsabfrage ist abgelaufen. Bitte nochmals versuchen.');
+  if (status == 409) {
+    return EntscheidFehler('Die Anfrage ist nicht mehr offen (abgelaufen oder schon entschieden). Das neue Gerät fragt von selbst erneut.');
+  }
+  if (status == 429) return EntscheidFehler('Zu viele Versuche. Bitte in einer Minute nochmals.');
+  return EntscheidFehler('Bestätigen ging nicht (Fehler $status). Bitte später nochmals versuchen.');
 }
 
 /// Kein Ziel für die Übertragung (Schlüssel geändert, nicht bestätigt).

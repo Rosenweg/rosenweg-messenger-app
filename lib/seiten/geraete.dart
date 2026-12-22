@@ -17,18 +17,11 @@ import '../messenger/dienst.dart';
 import '../messenger/e2e/dm.dart';
 import '../messenger/e2e/geraete.dart';
 
+export '../messenger/e2e/geraete.dart' show geraetZeit;
+
 /// Oeffnet „Meine Geräte“ (Einstellungen → Messenger-Verbindung).
 Future<void> geraeteOeffnen(BuildContext context, MessengerDienst d) =>
     Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => GeraeteSeite(dienst: d)));
-
-/// Datum und Uhrzeit kurz (heute nur die Uhrzeit).
-String geraetZeit(DateTime z, {DateTime? jetzt}) {
-  final n = jetzt ?? DateTime.now();
-  String zwei(int x) => x.toString().padLeft(2, '0');
-  final uhr = '${zwei(z.hour)}:${zwei(z.minute)}';
-  if (z.year == n.year && z.month == n.month && z.day == n.day) return 'heute $uhr';
-  return '${z.day}.${z.month}.${z.year} $uhr';
-}
 
 IconData _symbol(GeraetePlattform? p) => switch (p) {
       GeraetePlattform.android || GeraetePlattform.ios => Icons.smartphone,
@@ -36,6 +29,39 @@ IconData _symbol(GeraetePlattform? p) => switch (p) {
       GeraetePlattform.browser => Icons.public,
       null => Icons.devices_other,
     };
+
+/// Hinweis oben in „Meine Geräte“, wenn DIESES Gerät nicht bestätigt ist:
+/// was das heisst, ob die Anfrage wartet oder niemand bestätigen kann, und wo
+/// bestätigt werden muss. null = bestätigt oder unbekannt (alter Server).
+String? vertrauensHinweis(List<EigenesGeraet> liste, E2eDm e, {DateTime? jetzt}) {
+  final ich = liste.where((g) => g.diesesGeraet).firstOrNull;
+  final vertraut = ich?.vertraut ?? e.vertraut;
+  if (vertraut != false) {
+    // bestätigt, aber ohne Signaturschlüssel: bekommt Verlauf, darf nicht bestätigen
+    if (ich?.vertraut == true && ich?.kannBestaetigen == false) {
+      return 'Dieses Gerät ist bestätigt, darf aber keine anderen Geräte bestätigen (beim Server ist kein Signaturschlüssel hinterlegt).';
+    }
+    return null;
+  }
+  const was = 'Dieses Gerät ist noch nicht bestätigt: es bekommt deinen alten Verlauf nicht und darf keine anderen Geräte bestätigen. '
+      'Neue Nachrichten funktionieren.';
+  final wo = bestaetigerText(e.bestaetiger, jetzt: jetzt);
+  if (e.eigeneAnfrage == EigeneAnfrage.wartet || wo.isNotEmpty) {
+    final bis = e.eigeneAnfrageBis;
+    final lauf = bis == null
+        ? 'Die Anfrage wartet'
+        : bis.isAfter(jetzt ?? DateTime.now())
+            ? 'Die Anfrage wartet (bis ${geraetZeit(bis, jetzt: jetzt)}, danach fragt dieses Gerät von selbst erneut)'
+            : 'Die letzte Anfrage ist abgelaufen (dieses Gerät fragt von selbst erneut)';
+    return '$was $lauf. ${wo.isEmpty ? 'Bestätige auf einem deiner bestätigten Geräte.' : 'Öffne den Messenger auf $wo und bestätige dort.'}';
+  }
+  final alte = liste.where((g) => !g.diesesGeraet && g.kannBestaetigen == true).toList();
+  if (alte.isNotEmpty) {
+    return '$was Im Moment kann niemand bestätigen: keines deiner bestätigten Geräte war in den letzten 45 Tagen aktiv. '
+        'Hast du eines davon noch (${alte.take(3).map((g) => '«${g.name}»').join(', ')}), öffne dort den Messenger – danach kann es dieses Gerät bestätigen.';
+  }
+  return '$was Im Moment kann niemand bestätigen: du hast kein anderes bestätigtes Gerät.';
+}
 
 class GeraeteSeite extends StatefulWidget {
   const GeraeteSeite({super.key, required this.dienst});
@@ -74,6 +100,11 @@ class _GeraeteSeiteState extends State<GeraeteSeite> {
     try {
       final l = await e.eigeneGeraete();
       if (mounted) setState(() => _liste = l);
+      // Stand der eigenen Anfrage auffrischen (wartet / niemand kann bestätigen)
+      if (l.any((g) => g.diesesGeraet && g.vertraut == false)) {
+        await e.abgleichen();
+        if (mounted) setState(() {});
+      }
     } catch (x) {
       if (mounted) setState(() => _fehler = 'Geräte konnten nicht geladen werden. ${fehlerText(x)}');
     }
@@ -144,6 +175,11 @@ class _GeraeteSeiteState extends State<GeraeteSeite> {
                 const Hinweis('Dieses Gerät wurde auf einem anderen Gerät entfernt. Direktnachrichten kommen hier nicht mehr an.',
                     art: HinweisArt.fehler),
               ],
+              if (_liste != null && _e2e != null)
+                if (vertrauensHinweis(_liste!, _e2e!) case final h?) ...[
+                  const SizedBox(height: 12),
+                  Hinweis(h, key: const Key('vertrauen-hinweis'), art: HinweisArt.warnung),
+                ],
               const SizedBox(height: 12),
               Abschnitt(
                 titel: 'Geräte',
@@ -169,6 +205,7 @@ class _GeraeteSeiteState extends State<GeraeteSeite> {
     final unter = [
       if (p != null) p.text,
       if (g.zuletzt != null) 'zuletzt aktiv ${geraetZeit(g.zuletzt!)}' else if (g.hinzugefuegt != null) 'hinzugefügt ${geraetZeit(g.hinzugefuegt!)}',
+      if (g.vertraut == true) 'bestätigt' else if (g.vertraut == false) 'nicht bestätigt',
       'Schlüssel ${g.fingerabdruck}',
     ].join(' · ');
     final stand = _stand[g.deviceId];

@@ -296,6 +296,11 @@ void main() {
           api: _Store(const []), speicher: speicher, entschluesseln: (_, _) async => null, eigeneId: '7', offeneAnfrage: () async => throw StateError('offline'));
       expect(ohne!.anfrage, isNull);
       expect(ohne.convId, '');
+      // Server erreichbar, aber nichts zu entscheiden (dieses Geraet ist nicht bestaetigt oder schon erledigt):
+      // keine Meldung, die ins Leere fuehrt
+      final nichts = await meldungAusPush({'typ': 'verlaufsanfrage'},
+          api: _Store(const []), speicher: speicher, entschluesseln: (_, _) async => null, eigeneId: '7', offeneAnfrage: () async => null);
+      expect(nichts, isNull);
     });
   });
 

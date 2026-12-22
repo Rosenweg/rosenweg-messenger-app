@@ -89,6 +89,10 @@ Future<PushMeldung?> meldungAusPush(
     Verlaufsanfrage? a;
     try {
       a = await offeneAnfrage?.call();
+      // Der Server hat geantwortet und nichts zum Entscheiden: dieses Geraet darf
+      // nicht bestaetigen (selbst nicht bestaetigt) oder die Anfrage ist schon
+      // erledigt – keine Meldung, die ins Leere fuehrt. Die offene App erklaert es.
+      if (a == null && offeneAnfrage != null) return null;
     } catch (_) {}
     return anfrageMeldung(a, konto: eigeneId);
   }

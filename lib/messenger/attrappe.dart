@@ -144,6 +144,16 @@ class AttrappeServer {
   /// Offene Verlaufsanfragen fuer eigene Geraete.
   final anfragen = <Map<String, dynamic>>[];
   final entscheide = <Map<String, dynamic>>[];
+
+  /// Zusatz zur Antwort von `GET /api/link/requests` (`canConfirm`, `trusted`,
+  /// `waiting`, `confirmers`); leer = alter Server ohne diese Felder.
+  final anfrageZusatz = <String, dynamic>{};
+
+  /// Antwort von `POST /api/link/requests` (eigene Verlaufsanfrage).
+  Map<String, dynamic> eigeneAnfrage = {'status': 'none', 'otherDevices': 0};
+
+  /// Fehler von `…/challenge` (z. B. 403 „not a trusted device“), null = geht.
+  ApiFehler? entscheidFehler;
   final medien = <String, ({Uint8List bytes, bool verschluesselt, String typ})>{};
 
   /// Vorhandene Bilder und Dateien der erfundenen Chats (getrennt von [medien],
@@ -462,7 +472,15 @@ class AttrappeStore implements StoreApi {
           'devices': [
             for (final d in s.geraete[s.ich] ?? const <Map<String, dynamic>>[])
               if (d['revoked_at'] == null)
-              {'deviceId': d['device_id'], 'pubkey': d['pubkey'], 'label': d['label'], 'addedAt': d['added_at'], 'lastSeen': d['last_seen']},
+              {
+                'deviceId': d['device_id'],
+                'pubkey': d['pubkey'],
+                'label': d['label'],
+                'addedAt': d['added_at'],
+                'lastSeen': d['last_seen'],
+                if (d['trusted'] != null) 'trusted': d['trusted'],
+                if (d['canConfirm'] != null) 'canConfirm': d['canConfirm'],
+              },
           ],
         };
       case ('GET', 'link') when w[2] == 'backfill':
@@ -491,12 +509,13 @@ class AttrappeStore implements StoreApi {
         s.pushAbos.removeWhere((a) => a['subscription'] is Map && (a['subscription'] as Map)['endpoint'] == e);
         return {'ok': true, 'entfernt': vorher - s.pushAbos.length};
       case ('POST', 'link') when w[2] == 'requests' && w.length == 3:
-        return {'status': 'none', 'otherDevices': 0};
+        return s.eigeneAnfrage;
       case ('GET', 'link') when w[2] == 'requests':
         final l = List.of(s.anfragen);
         s.anfragen.clear();
-        return {'requests': l};
+        return {'requests': l, ...s.anfrageZusatz};
       case ('POST', 'link') when w.length == 5 && w[4] == 'challenge':
+        if (s.entscheidFehler != null) throw s.entscheidFehler!;
         return {'requestId': w[3], 'nonce': 'nonce-${w[3]}'};
       case ('POST', 'link') when w.length == 5 && w[4] == 'decision':
         s.entscheide.add({'id': w[3], ...b.cast<String, dynamic>()});
